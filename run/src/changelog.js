@@ -5,6 +5,13 @@
 
 module.exports = [
   {
+    version: '0.7.25', date: '30 Nov 2026',
+    fixed: [
+      'Part edges on a bare plate (stainless steel on white acrylic): the first corner is found. The camera chased the lamp\'s reflection in the polished steel, which has a sharp corner of its own and moves with the camera, until it gave up 36 mm inside the plate. It now takes two pictures a few mm apart and only counts a corner that stays in the same place on the bed.',
+      'Part edges on a plate with any thickness: the plate\'s edge is read, not the edge of its shadow on the white past it (2–3 mm wide on two of its sides). A second picture, with the camera 8 mm further in, tells them apart: the shadow moves with the lamp, the plate\'s edge stays put. On a 1.2 mm stainless plate the four corners now read the same within 20 µm from any placing of the laser, and fit the job within 0.04 mm (was 0.28).'
+    ]
+  },
+  {
     version: '0.7.24', date: '23 Nov 2026',
     fixed: [
       'Knife cutters (RDD6584): a big job no longer fails with "Can\'t convert this job: Maximum call stack size exceeded". Jobs with many cuts were too big to put together in one go.'

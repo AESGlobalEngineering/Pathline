@@ -1074,6 +1074,39 @@ async function visionTests() {
         const l3 = [c5[0] + 4, c5[1] + 3], q3 = O.locate(await snap(l3), Mo, [1, 1], 10);
         ok(q3 && q3.dark && q3.seen > 0.9 && Math.hypot(l3[0] + q3.c[0] - c5[0], l3[1] + q3.c[1] - c5[1]) < 1.2, 'printed corner with the camera 9 mm from where it should look: located to ' + (q3 ? Math.hypot(l3[0] + q3.c[0] - c5[0], l3[1] + q3.c[1] - c5[1]).toFixed(2) : '-') + ' mm (to aim again), the print darker', JSON.stringify(q3));
       }
+      // A bare plate as J0138's (30 Nov: stainless on white acrylic, Part edges): the head's lamp
+      // mirrored in the steel, a bright patch with a sharp corner at the same place in every
+      // picture; and the plate's shadow on the white past its −Y side, a ramp 1.8 mm wide with the
+      // camera over the corner and 0.8 mm narrower with it 8 mm further in. Two pictures 3 mm apart
+      // locate the plate's corner, not the reflection's; outline.legs puts the shadowed edge on the
+      // plate's, not the shadow's
+      {
+        const O = require('../src/vision/outline');
+        const ps = 0.045, Mp = [0, -ps, ps, 0], C = [200, 150];
+        const snap = (cam) => {
+          const w = 1.8 - 0.1 * (cam[1] - C[1]);
+          // the reflection: 4–12 mm along X, 4–16 mm along Y from the picture's middle, on the steel only
+          const rx0 = Math.max(C[0], cam[0] + 4), ry0 = Math.max(C[1], cam[1] + 4), rx1 = cam[0] + 12, ry1 = cam[1] + 16;
+          const plates = (rx1 > rx0 && ry1 > ry0 ? [{ pts: [[rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1]], v: 240 }] : []).concat([{ pts: [[C[0], C[1]], [C[0] + 80, C[1]], [C[0] + 80, C[1] + 60], [C[0], C[1] + 60]], v: 30 }]);
+          const under = (p) => (p[0] >= C[0] && p[1] < C[1] && p[1] > C[1] - w ? Math.round(60 + 165 * (C[1] - p[1]) / w) : null);
+          return new SimCamera({ size: 600, truth: { offset: [0, 0], pixel: ps, rotation: 90 }, scene: { plates, under }, headAt: () => ({ x: cam[0], y: cam[1] }) }).grab();
+        };
+        const a0 = [C[0] + 1.2, C[1] - 0.8], b0 = [a0[0] + 3, a0[1] + 3];
+        const ia = await snap(a0), ib = await snap(b0);
+        const one = O.locate(ia, Mp, [1, 1], 0), two = O.locate(ia, Mp, [1, 1], 0, { also: { img: ib, shift: [3, 3] } });
+        const off = (q, cam) => (q ? Math.hypot(cam[0] + q.c[0] - C[0], cam[1] + q.c[1] - C[1]) : null);
+        ok(off(one, a0) !== null && off(one, a0) > 3 && off(two, a0) !== null && off(two, a0) < 2.2 && two.value >= 0.08,
+          'polished plate: one picture locates the lamp\'s reflection (' + (off(one, a0) === null ? '-' : off(one, a0).toFixed(1)) + ' mm off), two pictures 3 mm apart the plate\'s corner (' + (off(two, a0) === null ? '-' : off(two, a0).toFixed(2)) + ' mm, value ' + (two ? two.value : '-') + ')', JSON.stringify({ one, two }));
+        // read over the corner as measurePart does: the fit takes the shadow's edge; legs, with a
+        // second picture 8 mm in, the plate's
+        const g = two ? [a0[0] + two.c[0], a0[1] + two.c[1]] : C;
+        const ic = await snap(g), id = await snap([g[0] + 8, g[1] + 8]);
+        const f = O.fit(ic, Mp, [1, 1], 0, { c: [C[0] - g[0] + 0.3, C[1] - g[1] - 1.2], dark: true }, {});
+        const L = f.bed ? O.legs(ic, id, Mp, [8, 8], f.bed, f.theta, [1, 1], 0, true) : null;
+        const fe = f.bed ? [g[0] + f.bed[0] - C[0], g[1] + f.bed[1] - C[1]] : null, le = L ? [g[0] + L.corner[0] - C[0], g[1] + L.corner[1] - C[1]] : null;
+        ok(fe && Math.abs(fe[1]) > 0.5 && le && Math.hypot(le[0], le[1]) < 0.06,
+          'plate\'s shadow past its edge: the outline fit reads ' + (fe ? fe.map((v) => v.toFixed(2)).join(', ') : '-') + ' mm off, the edges that stay put in both pictures ' + (le ? le.map((v) => v.toFixed(3)).join(', ') : '-') + ' mm', JSON.stringify({ f, L: L && { a: L.a, b: L.b, reg: L.reg } }));
+      }
     }
     // (the angle only aims the scan at the next corner; the board's angle comes from the corners found)
     ok(c && Math.abs(c.x - (239.5 - 25)) < 0.5 && Math.abs(c.y - (239.5 + 12.5)) < 0.5 && Math.abs(c.angle - 25) < 3, 'checkerboard corner at 25°: found to a fraction of a pixel, angle ' + (c && c.angle.toFixed(1)) + '° (a hint, within 3°)', JSON.stringify(c));

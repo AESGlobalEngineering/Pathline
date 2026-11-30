@@ -227,27 +227,51 @@ class Vision {
   // scale on the print (1–6 % off on J0115) and the small turn of its calibration can't move it.
   // That picture is kept (frame) for readMarks to read once more with the turn all the job's
   // corners agree on. opts: { r, toward, dark (the job's print, once known), times, ctl, why }.
+  // A bare plate (J0138, 30 Nov: 1.2 mm stainless on white acrylic) needs two things more, both
+  // from the head's lamp moving with the camera: its reflection in polished steel has a sharp
+  // corner of its own, at the same place in every picture (the first look takes a second picture
+  // 3 mm on: outline.locate), and the plate's shadow on the white past two of its sides moves as
+  // the camera moves while the plate's edge doesn't (a picture 8 mm into the part beside the one
+  // over the corner: partEdges).
   // Returns { found, off, tries, hit, frame } or null.
   async measurePart(p, opts = {}) {
     const r = Math.max(0, Number(opts.r) || 0), toward = opts.toward || [1, 1];
     const why = opts.why || {};
     const M = this.cfg.matrix;
-    const shot = async (look) => {
-      if (opts.ctl && opts.ctl.aborted) throw err('Stopped');
+    const grabAt = async (look, k) => {
       await this.moveCamera(look, opts);
+      const img = k > 1 ? await this.grabTimes(k) : await this.grab();
+      return { img, cam: this.cameraAt([this.last.at.x, this.last.at.y]) };
+    };
+    // near: where the corner is (bed mm) once a first look found it, and only there; before that,
+    // two pictures 3 mm apart (outline.locate: the lamp's reflection in polished steel has a sharp
+    // corner of its own, at the same place in every picture)
+    const shot = async (look, near) => {
+      if (opts.ctl && opts.ctl.aborted) throw err('Stopped');
       const tl = Date.now();
-      let img = await this.grab();
-      let q = outline.locate(img, M, toward, r, { dark: opts.dark });
+      let a, q;
       // (the Trotec's lamp lights part of the view: a print in its shadow shows at a longer exposure)
-      for (const k of [3, 9]) { if (q && q.value >= 0.15) break; img = await this.grabTimes(k); q = outline.locate(img, M, toward, r, { dark: opts.dark }); }
+      for (const k of [1, 3, 9]) {
+        a = await grabAt(look, k);
+        let also = null;
+        if (!near) {
+          const b = await grabAt([look[0] + 3 * toward[0], look[1] + 3 * toward[1]], k);
+          also = { img: b.img, shift: [b.cam[0] - a.cam[0], b.cam[1] - a.cam[1]] };
+        }
+        q = outline.locate(a.img, M, toward, r, { dark: opts.dark, also, near: near ? { c: [near[0] - a.cam[0], near[1] - a.cam[1]], within: 2.5 } : null });
+        // (0.08: J0138's plate corner, the shadowed edge only a few grey levels, scored 0.11–0.13; the
+        // white past it, no corner, under 0.05)
+        if (q && q.value >= 0.08) break;
+        if (opts.ctl && opts.ctl.aborted) throw err('Stopped');
+      }
       if (opts.times) opts.times.look += Date.now() - tl;
-      return { img, q: q && q.value >= 0.15 ? q : null, cam: this.cameraAt([this.last.at.x, this.last.at.y]) };
+      return { img: a.img, q: q && q.value >= 0.08 ? q : null, cam: a.cam };
     };
     let aim = this.cornerAim(r, toward);
     let at = p.slice(), s = null, tries = 0;
     for (let k = 0; k < 4; k++) {
       tries++;
-      s = await shot([at[0] + aim[0], at[1] + aim[1]]);
+      s = await shot([at[0] + aim[0], at[1] + aim[1]], k ? at : null);
       if (!s.q) { why.reason = 'no printed corner of this part in view'; return null; }
       if (k === 0) aim = this.cornerAim(r, toward); // (the picture's size known now)
       const seen = [s.cam[0] + s.q.c[0], s.cam[1] + s.q.c[1]];
@@ -267,17 +291,51 @@ class Vision {
     const img = await this.grab();
     if (opts.times) opts.times.look += Date.now() - tl;
     const cam = this.cameraAt([this.last.at.x, this.last.at.y]);
-    const fr = { img, cam, toward, r, dark: s.q.dark, theta: f1.theta };
     // (held at the turn the job's corners so far agree on, once there are some: steadier than one's own)
     const hold = Number.isFinite(opts.theta) ? opts.theta : f1.theta;
     const f2 = outline.fit(img, M, toward, r, { c: [c1[0] - cam[0], c1[1] - cam[1]], dark: s.q.dark }, { fitR: true, theta: hold, mustSettle: true });
     if (!f2.bed) { why.reason = f2.fail; return null; }
-    const found = [cam[0] + f2.bed[0], cam[1] + f2.bed[1]];
     // more than a mm from where the first picture had it: not the same corner
-    if (Math.hypot(found[0] - c1[0], found[1] - c1[1]) > 1) { why.reason = 'read ' + Math.hypot(found[0] - c1[0], found[1] - c1[1]).toFixed(1) + ' mm apart from two places'; return null; }
-    const [u, v] = outline.frame(img, M).toPx(f2.bed[0], f2.bed[1]);
-    const hit = { x: u, y: v, bed: f2.bed, r, angles: [f1.theta, f1.theta], rotation: f1.theta, squareness: 0, plateBrighter: !s.q.dark, printed: true, outline: true, radius: f2.r, spread: f2.spread, points: f2.points, rms: f2.spread };
+    const raw = [cam[0] + f2.bed[0], cam[1] + f2.bed[1]];
+    if (Math.hypot(raw[0] - c1[0], raw[1] - c1[1]) > 1) { why.reason = 'read ' + Math.hypot(raw[0] - c1[0], raw[1] - c1[1]).toFixed(1) + ' mm apart from two places'; return null; }
+    // the second picture, 8 mm into the part: the edges past any shadow (outline.legs)
+    tries++;
+    if (opts.ctl && opts.ctl.aborted) throw err('Stopped');
+    const tb = Date.now();
+    const b = await grabAt([cam[0] + 8 * toward[0], cam[1] + 8 * toward[1]], 1);
+    if (opts.times) opts.times.look += Date.now() - tb;
+    const fr = { img, cam, toward, r, dark: s.q.dark, theta: f1.theta, imgB: b.img, shiftB: [b.cam[0] - cam[0], b.cam[1] - cam[1]], scale: r > 0 && f2.r > 0 ? f2.r / r : 1 };
+    const e = this.partEdges(fr, f2.bed, hold, f2.r || r);
+    fr.theta = e.theta;
+    const found = [cam[0] + e.c[0], cam[1] + e.c[1]];
+    const [u, v] = outline.frame(img, M).toPx(e.c[0], e.c[1]);
+    const hit = { x: u, y: v, bed: e.c, r, angles: [e.theta, e.theta], rotation: e.theta, squareness: 0, plateBrighter: !s.q.dark, printed: true, outline: true, radius: f2.r, spread: f2.spread, points: f2.points, rms: f2.spread, edges: e.note };
     return { found, off: [found[0] - p[0], found[1] - p[1]], tries, hit, frame: fr };
+  }
+
+  // A part corner's edges past any shadow (outline.legs): from the outline fitted at c (mm from
+  // the picture's middle, turn theta), each edge moved onto the edge that stays put in both of the
+  // frame's pictures; then the turn fitted again from there (a narrow window, its place left to
+  // legs: on mirror-dark steel the plate's edge has no step of its own, and the fit drifts onto the
+  // shadow's) and the edges read again with it. opts.hold: the turn kept as given (readMarks,
+  // with all the corners' middle turn). Returns { c, theta, note } (note: what moved, for the log).
+  partEdges(fr, c, theta, R, opts = {}) {
+    const M = this.cfg.matrix;
+    if (!fr.imgB) return { c, theta, note: '' };
+    let th = theta;
+    let L = outline.legs(fr.img, fr.imgB, M, fr.shiftB, c, th, fr.toward, R, fr.dark, fr.scale);
+    if (!L) return { c, theta, note: '' };
+    for (let k = 0; k < 2 && !opts.hold; k++) {
+      const f = outline.fit(fr.img, M, fr.toward, R, { c: L.corner, dark: fr.dark, theta: th }, { ws: [0.3, 0.2, 0.2, 0.15, 0.15] });
+      if (!f.bed) break;
+      th = f.theta;
+      const L2 = outline.legs(fr.img, fr.imgB, M, fr.shiftB, L.corner, th, fr.toward, R, fr.dark, fr.scale);
+      if (!L2) break;
+      L = L2;
+    }
+    const moved = Math.hypot(L.corner[0] - c[0], L.corner[1] - c[1]);
+    const note = 'edges that stay put in both pictures: ' + (L.a && L.b ? 'both' : L.a || L.b ? 'one (the other as the outline had it)' : 'neither (as the outline had them)') + (moved >= 0.05 ? ', corner ' + moved.toFixed(2) + ' mm in from the outline (a shadow past it)' : '');
+    return { c: L.corner, theta: th, note };
   }
 
   // how far the last picture reaches from its middle along bed X and Y (mm); null before the first
@@ -416,7 +474,7 @@ class Vision {
       if (kind === 'plate') { turns.push(r.hit.rotation); squares.push({ r: rad, sq: r.hit.squareness }); }
       const sec = (ms) => (ms / 1000).toFixed(2) + ' s';
       const seen = part && r.hit.outline
-        ? '; printed corner of part ' + (s.part || '?') + ', r ' + rad + ' mm (where its straight edges meet), read with it in the middle of the picture: edges at ' + r.hit.rotation.toFixed(2) + '°' + (rad ? ', rounding read ' + r.hit.radius.toFixed(2) + ' mm (the camera\'s scale there ' + ((r.hit.radius / rad - 1) * 100).toFixed(1) + ' %)' : '') + ', outline within ' + (r.hit.spread * 1000).toFixed(0) + ' µm, print ' + (r.hit.plateBrighter ? 'lighter' : 'darker') + ' than past it'
+        ? '; printed corner of part ' + (s.part || '?') + ', r ' + rad + ' mm (where its straight edges meet), read with it in the middle of the picture: edges at ' + r.hit.rotation.toFixed(2) + '°' + (rad ? ', rounding read ' + r.hit.radius.toFixed(2) + ' mm (the camera\'s scale there ' + ((r.hit.radius / rad - 1) * 100).toFixed(1) + ' %)' : '') + ', outline within ' + (r.hit.spread * 1000).toFixed(0) + ' µm, print ' + (r.hit.plateBrighter ? 'lighter' : 'darker') + ' than past it' + (r.hit.edges ? '; ' + r.hit.edges : '')
         : kind === 'plate' && edges
         ? '; printed corner of part ' + (s.part || '?') + ', r ' + rad + ' mm (where its straight edges meet), edges at ' + r.hit.angles.map((v) => v.toFixed(2) + '°').join(' and ') + ' (' + Math.abs(r.hit.squareness).toFixed(2) + '° off square), print ' + (r.hit.plateBrighter ? 'lighter' : 'darker') + ' than past it' + (r.hit.sharp ? ', edges ' + r.hit.sharp.map((v) => v.toFixed(2)).join(' / ') + ' mm sharp' : '')
         : kind === 'plate'
@@ -438,7 +496,9 @@ class Vision {
       for (const q of frames) {
         const f = outline.fit(q.img, this.cfg.matrix, q.toward, q.r, { c: [D[q.i][0] - q.cam[0], D[q.i][1] - q.cam[1]], dark: q.dark }, { fitR: true, theta: mid, mustSettle: true });
         if (!f.bed) { moved.push(q.mark + ' kept (' + f.fail + ')'); continue; }
-        const now = [q.cam[0] + f.bed[0], q.cam[1] + f.bed[1]];
+        // (and past any shadow again, with that turn: partEdges)
+        const e = this.partEdges(q, f.bed, mid, f.r || q.r, { hold: true });
+        const now = [q.cam[0] + e.c[0], q.cam[1] + e.c[1]];
         moved.push(q.mark + ' ' + (Math.hypot(now[0] - D[q.i][0], now[1] - D[q.i][1]) * 1000).toFixed(0) + ' µm');
         D[q.i] = now;
       }
