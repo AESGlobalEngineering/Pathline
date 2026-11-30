@@ -5,6 +5,14 @@
 
 module.exports = [
   {
+    version: '0.7.26', date: '30 Nov 2026',
+    fixed: [
+      'Part edges on a bare plate: the first corner is found on a black background too, and reliably on white. The plate\'s corner was judged against the whole picture\'s range of brightness, and the lamp\'s glare on the steel next to black card made a 30-on-10 corner count for nothing; brightness is now judged as a ratio.',
+      'Part edges: where the first look at a corner is taken again at a longer exposure, the two pictures are compared from where the camera really was (it was read as not having moved, which favoured the lamp\'s reflection). The second picture is taken the other way where the first leaves the corner out of view, or the head can\'t go there.',
+      'Part edges with rounded corners: the second picture\'s scale is no longer corrected twice, and the turn the job\'s corners agree on is kept for the shadow check.'
+    ]
+  },
+  {
     version: '0.7.25', date: '30 Nov 2026',
     fixed: [
       'Part edges on a bare plate (stainless steel on white acrylic): the first corner is found. The camera chased the lamp\'s reflection in the polished steel, which has a sharp corner of its own and moves with the camera, until it gave up 36 mm inside the plate. It now takes two pictures a few mm apart and only counts a corner that stays in the same place on the bed.',

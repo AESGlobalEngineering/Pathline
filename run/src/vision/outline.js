@@ -81,15 +81,20 @@ function locate(img, M, toward, r, opts = {}) {
   // Both straight edges must show, each on its own: the head's lamp lights one side of the picture
   // (J0138: the plate's top edge white acrylic over dark steel, its other edge dim acrylic against
   // it), and a place partway along the bright edge, the other edge laid over plain steel, scored as
-  // well as the corner taken as one outline. And brightness as its log: an edge as plain in the
-  // dim side of the picture as in the lit one.
+  // well as the corner taken as one outline. And brightness as its log (opts.log false: as is): an
+  // edge as plain in the dim side of the picture as in the lit one, and a step judged as a ratio.
+  // Taken as is, J0138's plate on black card (30 grey levels on 10) scored 0.02 against the lamp's
+  // glare (255) and the black filling the picture's range, and wasn't found; on white it scored
+  // 0.11–0.13, only just found. (Its log puts the corner on the shadow's edge past a plate's
+  // side; legs() then finds the plate's.)
   const scorer = (pic) => {
     const sm = detect.shrink(pic, opts.size || 400);
     const k = pic.w / sm.w;
-    const F = frame(opts.log ? { w: sm.w, h: sm.h, data: sm.data.map((v) => 40 * Math.log(1 + Math.max(0, v))) } : sm, M.map((v) => v * k));
+    const useLog = opts.log !== false;
+    const F = frame(useLog ? { w: sm.w, h: sm.h, data: sm.data.map((v) => 40 * Math.log(1 + Math.max(0, v))) } : sm, M.map((v) => v * k));
     if (!F) return null;
     const { at } = F;
-    const vals = Float32Array.from(sm.data).map((v) => (opts.log ? 40 * Math.log(1 + Math.max(0, v)) : v)).sort();
+    const vals = Float32Array.from(sm.data).map((v) => (useLog ? 40 * Math.log(1 + Math.max(0, v)) : v)).sort();
     const span = Math.max(8, vals[Math.floor(vals.length * 0.97)] - vals[Math.floor(vals.length * 0.03)]);
     const P = outlinePts(R, len, Math.max(0.25, F.px));
     // which part of the outline each point is: 0 the edge along a, 1 the arc, 2 the edge along b
@@ -250,7 +255,7 @@ function fit(img, M, toward, r, init, opts = {}) {
 // the corner) in two pictures, the second with the camera moved (shift, mm): where the
 // brightness levels off going into the plate (a knee: the shadow's ramp meeting the steel, a step's
 // inner foot) at the same place on the bed in both (0.1 mm) is an edge; the outermost of those
-// (from 0.6 mm outside the fitted line to 4 mm inside it) is the plate's, placed where the
+// (from 1.2 mm outside the fitted line to 4 mm inside it) is the plate's, placed where the
 // brightness steps into the plate just outside the knee (or at the knee, less its blur, where
 // it only levels off). A print's edge stays put too, and its shadow on card under clear acrylic
 // moves: the same rule reads it. c: the corner (mm from picture A's middle), theta (degrees), R:
@@ -259,7 +264,8 @@ function fit(img, M, toward, r, init, opts = {}) {
 // seen in A) } or null where no knee was in both, and corner: c moved onto those edges.
 // scale: the camera's scale on the print against its calibration (a rounded corner's radius read
 // against its own, fit()): the second picture has the corner 8 mm off its middle, and a print
-// 6 % off would put its edge half a mm from where the first picture has it.
+// 6 % off would put its edge half a mm from where the first picture has it. Its texture match
+// measures that too; where the match isn't sharp along an axis, scale gives it.
 function legs(imgA, imgB, M, shift, c, theta, toward, R, dark, scale = 1) {
   const FA = frame(imgA, M), FB = frame(imgB, M);
   if (!FA || !FB) return null;
@@ -273,7 +279,7 @@ function legs(imgA, imgB, M, shift, c, theta, toward, R, dark, scale = 1) {
     for (let j = -k; j <= k; j++) w.push(Math.exp(-0.5 * ((j * st) / sig) ** 2));
     return p.map((_, i) => { let s = 0, n = 0; for (let j = -k; j <= k; j++) { const q = p[i + j]; if (q === undefined || q !== q) continue; s += q * w[j + k]; n += w[j + k]; } return n ? s / n : NaN; });
   };
-  const one = (F, cc, alongA, k = 1) => {
+  const one = (F, cc, alongA) => {
     const raw = new Array(nD).fill(NaN);
     const T = [];
     for (let t = R + 1; t <= R + 7 + 1e-9; t += 0.05) T.push(t);
@@ -282,7 +288,7 @@ function legs(imgA, imgB, M, shift, c, theta, toward, R, dark, scale = 1) {
       let s = 0, n = 0;
       for (const t of T) {
         const a = alongA ? t : d, b = alongA ? d : t;
-        const q = F.at(k * (cc[0] + sx * a * ex[0] + sy * b * ey[0]), k * (cc[1] + sx * a * ex[1] + sy * b * ey[1]));
+        const q = F.at(cc[0] + sx * a * ex[0] + sy * b * ey[0], cc[1] + sx * a * ex[1] + sy * b * ey[1]);
         if (q === q) { s += q; n++; }
       }
       if (n >= 0.3 * T.length) raw[i] = s / n;
@@ -299,18 +305,19 @@ function legs(imgA, imgB, M, shift, c, theta, toward, R, dark, scale = 1) {
     return { knees, g, i0 };
   };
   // the second picture lined up on the first over the plate's own texture (specks, grain, brush
-  // lines: they stay put as the lamp moves), 3.5 mm in from the corner. The camera's scale and turn
+  // lines: they stay put as the lamp moves), 3.5 mm in past the corner's rounding. The camera's scale and turn
   // a little off on the plate move all of it alike, by that error times the camera's move: on
   // J0138's corner 4 0.26 mm along X and Y, the plate's crisp edge read 0.26 mm apart in the two
   // pictures without it
-  const reg = register(FA, FB, shift, [c[0] + sx * 3.5, c[1] + sy * 3.5]);
+  const reg = register(FA, FB, shift, [c[0] + sx * (R + 3.5), c[1] + sy * (R + 3.5)]);
   // (taken along an axis only where the match is sharp along it: J0138's brushed steel matched its
   // texture 0.3 well along X, and that X put the plate's crisp edges 0.12 mm apart, not 0.08)
-  const o = reg && reg.ncc >= 0.15 ? reg.o.map((v, i) => (reg.drop[i] >= 0.3 ? v : 0)) : [0, 0];
+  const ks = Number.isFinite(scale) && scale > 0.8 && scale < 1.2 ? scale : 1;
+  const o = [0, 1].map((i) => (reg && reg.ncc >= 0.15 && reg.drop[i] >= 0.3 ? reg.o[i] : (1 - ks) * shift[i]));
   const cB = [c[0] - shift[0] + o[0], c[1] - shift[1] + o[1]];
   const out = { reg };
   for (const alongA of [true, false]) {
-    const A = one(FA, c, alongA), B = one(FB, cB, alongA, Number.isFinite(scale) && scale > 0.8 && scale < 1.2 ? scale : 1);
+    const A = one(FA, c, alongA), B = one(FB, cB, alongA);
     // (0.1 mm: a knee of the shadow's ramp moved 0.12 mm with the camera moved 8 mm, J0138's
     // corner 1; the plate's edge read up to 0.1 mm apart, the second picture's scale on the plate
     // a little off the calibration's)
@@ -327,7 +334,7 @@ function legs(imgA, imgB, M, shift, c, theta, toward, R, dark, scale = 1) {
     // next; corner 4 one step 0.2 mm wide with a flat top. A step that doesn't stand out from the
     // slope past it (1.5 ×): the knee less its blur
     const ik = Math.round((k - D0) / st), lo = Math.max(2, ik - Math.round(0.3 / st)), hi = Math.min(nD - 3, ik + 1);
-    const ng = (i) => -A.g[i];
+    const ng = (i) => (Number.isFinite(A.g[i]) ? -A.g[i] : 0);
     let steep = 0;
     for (let i = lo; i <= hi; i++) steep = Math.max(steep, ng(i));
     let ramp = 0, nr = 0;
