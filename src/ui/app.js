@@ -1333,7 +1333,7 @@
       }
       if (d.kind === 'corner') {
         d.moved = true;
-        const snap = this.props.cornerSnap ? this.props.cornerSnap(w.x, w.y) : null;
+        const snap = this.props.cornerSnap ? this.props.cornerSnap(w.x, w.y, d.slot) : null;
         this.setState({ drag: { kind: 'corner', slot: d.slot, x: w.x, y: w.y, snap } });
         return;
       }

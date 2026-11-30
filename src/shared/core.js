@@ -2392,28 +2392,46 @@
   // The four corners read, by slot (tl, tr, bl, br): by default the outer
   // corner of the box at that corner of the sheet; job.edgeCorners[slot] =
   // { part, corner } moves a slot to another box's corner (while that box is
-  // still there). { count, corners: { slot: { e, box, r, corner } } }
+  // still there). No two slots read the same spot: a moved corner that lands
+  // where another already reads is dropped (after parts are moved or nested),
+  // and a default goes to the next box out whose corner is free.
+  // { count, corners: { slot: { e, box, r, corner } } }
+  const spotOf = (p, c) => boxCorner(p.box, c).map((v) => v.toFixed(2)).join(',');
   function partCorners(job) {
     const parts = edgeBoxes(job);
     if (!parts.length) return { count: 0, corners: {} };
     const score = { tl: (b) => -(b.x0 + b.y0), tr: (b) => b.x1 - b.y0, bl: (b) => b.y1 - b.x0, br: (b) => b.x1 + b.y1 };
     const set = job.edgeCorners || {};
-    const corners = {};
+    const corners = {}, taken = new Set();
     for (const k of EDGE_SLOTS) {
       const o = set[k];
-      const moved = o && CORNERS[o.corner] && parts.find((p) => p.e.id === o.part);
-      corners[k] = moved ? { ...moved, corner: o.corner } : { ...parts.reduce((m, p) => (score[k](p.box) > score[k](m.box) ? p : m)), corner: k };
+      const p = o && CORNERS[o.corner] && parts.find((q) => q.e.id === o.part);
+      if (!p || taken.has(spotOf(p, o.corner))) continue;
+      taken.add(spotOf(p, o.corner));
+      corners[k] = { ...p, corner: o.corner };
+    }
+    for (const k of EDGE_SLOTS) {
+      if (corners[k]) continue;
+      let p = null;
+      for (const q of parts.slice().sort((a, b) => score[k](b.box) - score[k](a.box))) if (!taken.has(spotOf(q, k))) { p = q; break; }
+      p = p || parts.reduce((m, q) => (score[k](q.box) > score[k](m.box) ? q : m));
+      taken.add(spotOf(p, k));
+      corners[k] = { ...p, corner: k };
     }
     return { count: parts.length, corners };
   }
-  // The box corner nearest to (x, y), for moving a part-edge corner there:
-  // { part, corner, x, y, toward, r } or null. Parts butted together share
-  // corners: of those, the corner of the part the point is over (nearest its middle).
-  function snapEdgeCorner(job, x, y) {
+  // The box corner nearest to (x, y), for moving a part-edge corner (slot)
+  // there: { part, corner, x, y, toward, r } or null. Spots the other slots
+  // read are skipped. Parts butted together share corners: of those, the
+  // corner of the part the point is over (nearest its middle).
+  function snapEdgeCorner(job, x, y, slot) {
+    const pc = slot ? partCorners(job) : null;
+    const used = new Set(pc ? EDGE_SLOTS.filter((k) => k !== slot && pc.corners[k]).map((k) => spotOf(pc.corners[k], pc.corners[k].corner)) : []);
     let best = null, bd = Infinity;
     for (const p of edgeBoxes(job)) {
       const mid = Math.hypot((p.box.x0 + p.box.x1) / 2 - x, (p.box.y0 + p.box.y1) / 2 - y);
       for (const k of EDGE_SLOTS) {
+        if (used.has(spotOf(p, k))) continue;
         const [cx, cy] = boxCorner(p.box, k);
         const d = Math.round(Math.hypot(cx - x, cy - y) * 1000) / 1000 + mid * 1e-6;
         if (d < bd) { bd = d; best = { part: p.e.id, corner: k, x: cx, y: cy, toward: CORNERS[k].toward.slice(), r: p.r }; }

@@ -732,7 +732,15 @@ async function main() {
     const mm = CC.regMarks(moved, cam).find((m) => m.slot === 'tr');
     ok(mm && near(mm.x, 140, 0.01) && near(mm.y, 170, 0.01) && mm.toward.join() === '1,-1' && mm.part === 'p01', 'a moved corner is read where it was put, looking the right way');
     ok(CC.regMarks({ ...edges, edgeCorners: { tr: { part: 'gone', corner: 'tr' } } }, cam).find((m) => m.slot === 'tr').id === 'p03-tr', 'a corner moved onto a part that has gone goes back to its own corner');
-    ok(CC.checkJob({ ...edges, edgeCorners: { tr: { part: 'p00', corner: 'tl' } } }, cam).some((c) => c.block && /same corner/.test(c.l)), 'two corners on the same spot can\'t be sent');
+    // never two corners on one spot: a corner moved onto another's spot is dropped, and dragging skips spots in use
+    const clash = CC.regMarks({ ...edges, edgeCorners: { tr: { part: 'p00', corner: 'tl' } } }, cam);
+    ok(new Set(clash.map((m) => m.x + ',' + m.y)).size === 4 && !CC.checkJob({ ...edges, edgeCorners: { tr: { part: 'p00', corner: 'tl' } } }, cam).some((c) => /same corner/.test(c.l)), 'a corner moved onto a spot another corner reads is dropped: still four different corners, nothing blocked');
+    const off = CC.snapEdgeCorner(edges, 61, 51, 'tr');
+    ok(off && !(near(off.x, 60, 0.01) && near(off.y, 50, 0.01)), 'dragging a corner onto the top left corner snaps to the nearest free corner instead (' + (off && off.part + ' ' + off.corner) + ')');
+    // after the parts move (a re-nest), a corner moved earlier that now sits on another's default spot doesn't block
+    const shifted = { ...edges, edgeCorners: { tr: { part: 'p01', corner: 'tl' } }, entities: grid.filter((e) => !/^[ps]0[0]$/.test(e.id)) };
+    const sm = CC.regMarks(shifted, cam);
+    ok(sm.length === 4 && new Set(sm.map((m) => m.x.toFixed(2) + ',' + m.y.toFixed(2))).size === 4 && !CC.checkJob(shifted, cam).some((c) => c.block), 'after parts move, the four corners still read four different spots (' + sm.map((m) => m.slot + ' ' + m.id).join(', ') + ')');
     // the box in the Registration marks colour: read, not cut
     const box = { id: 'box', aci: 5, paths: [{ p: CC.shapes.rect(40, 30, 360, 400, 8), c: true }] };
     const marked = { ...edges, processes: [base.processes[0], { ...CC.regProcess(), aci: [5] }], entities: grid.concat(box) };

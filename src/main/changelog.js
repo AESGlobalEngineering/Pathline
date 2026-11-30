@@ -5,6 +5,13 @@
 
 module.exports = [
   {
+    version: '1.6.24', date: '30 Nov 2026',
+    added: [],
+    fixed: [
+      'Part edges: Send was sometimes blocked with "two on the same corner". A corner dragged onto a spot another corner reads now snaps to the nearest free corner, and after parts are moved or nested the four corners always read four different spots.'
+    ]
+  },
+  {
     version: '1.6.23', date: '23 Nov 2026',
     added: [],
     fixed: [

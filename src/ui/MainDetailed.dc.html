@@ -1144,7 +1144,7 @@ class Component extends DCLogic {
   // Part edges: a corner dragged on the bed goes to the nearest box corner
   moveEdgeCorner(slot, x, y) {
     const job = this.state.job;
-    const sn = CC.snapEdgeCorner(job, x, y);
+    const sn = CC.snapEdgeCorner(job, x, y, slot);
     if (!sn) return;
     this.commit({ ...job, edgeCorners: { ...(job.edgeCorners || {}), [slot]: { part: sn.part, corner: sn.corner } } }, { record: true });
   }
@@ -2203,7 +2203,7 @@ class Component extends DCLogic {
       reach: isLaser ? CC.camReach(machine) : null, reachOn: isLaser && !!job.regMode && job.regMode !== 'off',
       corners: isLaser && (regKind === 'corner' || regKind === 'edge') ? CC.regMarks(job, machine) : null,
       onCornerMove: isLaser && regKind === 'edge' && job.regMode && job.regMode !== 'off' ? (slot, x, y) => this.moveEdgeCorner(slot, x, y) : null,
-      cornerSnap: (x, y) => CC.snapEdgeCorner(job, x, y),
+      cornerSnap: (x, y, slot) => CC.snapEdgeCorner(job, x, y, slot),
       canvasRef: (c) => { this.canvas = c; },
       onSelect: (sel) => this.setState({ sel }),
       onCommit: (j, opts, sel) => { this.commit(j, opts, sel); if (S.tool !== 'select' && S.tool !== 'measure') this.setState({ tool: 'select' }); },
