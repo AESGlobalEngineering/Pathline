@@ -186,6 +186,23 @@ console.log('Trotec job stream');
   // 0.0782 + 2.295e-5·v − 3.43/v s, 0.288 ms per mm under 50 mm wide, the step of 0.048 mm
   // (0.261·p / (1 + p/0.15)), and 0.31 s less for the island
   const st = trotec.compile(plan.build(pkg), cfg).segments[0].steps[0];
+  // checkpoints (cfg.stream.checkpoints): a progress marker every second or so of lines, between
+  // lines, numbered from 32768 and listed with the step; none unless switched on. The lines as
+  // before, the step's own marker last
+  const ckCfg = { ...cfg, stream: { checkpoints: true } };
+  const ckSt = trotec.compile(plan.build(pkg), ckCfg).segments[0];
+  const ckCmds = sf.decodeData(ckSt.data);
+  const mk = ckCmds.filter((c) => c.name === 'PROGRESSMARKER' || /MARKER/.test(c.name)).map((c) => c.v[0]);
+  const ck = ckSt.steps[0].checks || [];
+  ok(!st.checks && ck.length > 10 && ck.every((c, i) => c[0] === 32768 + i) && JSON.stringify(mk) === JSON.stringify(ck.map((c) => c[0]).concat([1])),
+    'checkpoints: ' + ck.length + ' between the lines, numbered from 32768, the step\'s marker 1 last; none when off', mk.slice(0, 4).join(',') + ' … ' + mk.slice(-2).join(','));
+  ok(JSON.stringify(ckCmds.filter((c) => !/MARKER/.test(c.name))) === JSON.stringify(cmds.filter((c) => !/MARKER/.test(c.name))), 'with checkpoints, everything else sent is the same');
+  // beam off (a timing test): the same moves, every power level 0
+  const off = trotec.compile(plan.build(pkg), cfg, { beamOff: true });
+  const offCmds = sf.decodeData(off.segments[0].data);
+  const lvOff = offCmds.filter((c) => c.name === 'DEFINEPOWERLEVELS').map((c) => c.v.join(','));
+  ok(off.beamOff && lvOff.length && lvOff.every((v) => /^0(,0)*$/.test(v)) && JSON.stringify(offCmds.filter((c) => c.name !== 'DEFINEPOWERLEVELS')) === JSON.stringify(cmds.filter((c) => c.name !== 'DEFINEPOWERLEVELS')),
+    'beam off: every power level 0, everything else the same', lvOff.join(' / '));
   const perLine = 40 / 400 + 0.0782 + 2.295e-5 * 400 - 3.43 / 400 + 0.000288 * 10 + (0.261 * 0.048) / (1 + 0.048 / 0.15);
   const n = tables.length, want = n * perLine - 0.31;
   ok(Math.abs(st.parts.engrave - want) < 0.05, 'engraving time: ' + n + ' lines × ' + perLine.toFixed(4) + ' s − 0.31 s = ' + st.parts.engrave + ' s (' + want.toFixed(2) + ')', JSON.stringify(st.parts));

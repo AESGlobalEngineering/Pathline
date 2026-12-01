@@ -307,9 +307,17 @@ class TrotecLink {
       chunk = []; size = 0;
       if (ctl.onReply) ctl.onReply(this.view(r));
     };
+    // While the laser's buffer is full each reply waits until it has used the packet's data, so
+    // the head's position comes once a packet: smaller packets then (packetFull, machine.js sets it
+    // from cfg.stream), more positions, the buffer as full. Full size whenever the buffer isn't
+    // full (the last reply refused for room, or came back after over 80 ms)
+    const limit = () => {
+      const n = this.packetFull, r = this.lastReply;
+      return n > 0 && r && (r.kind === 'full' || r.rx - r.sent > 80) ? Math.max(16, Math.min(MAX_DATA, n)) : MAX_DATA;
+    };
     for (const c of cmds) {
       if (ctl.aborted) return;
-      if (size + c.length > MAX_DATA) await flush();
+      if (size + c.length > limit()) await flush();
       chunk.push(c); size += c.length;
     }
     if (!ctl.aborted) await flush();

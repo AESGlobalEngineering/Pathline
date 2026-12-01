@@ -5,6 +5,13 @@
 
 module.exports = [
   {
+    version: '0.7.28', date: '1 Dec 2026',
+    added: [
+      'Trotec: beam-off timing runs. A job sent with the beam off runs exactly as it would, with every power level at 0 and no air, so the head drawing and the time estimates can be learnt without cutting anything.',
+      'Trotec: two ways to follow the laser more closely, off until tried (Setup keeps them in config.json, "stream"): checkpoints, which have the laser report its place inside a step (every second or so of engraving, the end of each cut piece), and smaller packets while the laser\'s buffer is full, for more head positions a second.'
+    ]
+  },
+  {
     version: '0.7.27', date: '1 Dec 2026',
     fixed: [
       'A job that is stopped or cancelled stays in the queue, marked Stopped: Start runs it again, Remove takes it out. Stopped jobs were left off the queue, so a job stopped while waiting for a registration mark looked deleted and had to be sent again. Jobs completed with "Remove completed job from queue" on no longer push jobs still on the screen out of the queue.',

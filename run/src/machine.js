@@ -572,6 +572,12 @@ class Machine {
     let program;
     // a plotter's conveyor moves on from where it stopped last time
     const opts = { card: this.info && this.info.cardId ? this.info.cardId & 0xffff : undefined };
+    // a timing test (pkg.beamOff, Trotec): the job runs as it would, every power level 0, no air
+    if (pkg.beamOff) {
+      if (this.cfg.controller !== 'trotec') throw busyErr('"' + job.name + '": a beam-off run is for the Trotec only');
+      opts.beamOff = true;
+      this.log('beam off for ' + job.name + ': every power level 0, no air (a timing test)');
+    }
     if (pkg.toolpath.some((s) => s.type === 'feed') && this.link && this.link.readU && !this.link.relMoves) opts.uStart = await this.link.readU().catch(() => 0);
     // RDD6584: jobs run relative to home (the controller's origin, where the head parks): the
     // job's coordinates are Pathline's, measured from the bed's top right corner, as they are
@@ -688,6 +694,11 @@ class Machine {
         }
         this.log('run ' + job.name + ' (' + program.ctrl + ', ' + program.segments.length + ' segments, ' + Math.round(program.seconds) + ' s estimated)');
         total = Math.max(0.001, program.seconds);
+        // how it's streamed (checkpoints, packet size while the buffer is full: cfg.stream), and
+        // the beam off for a timing test: kept with the run, to compare like with like
+        const sc = this.cfg.stream || {};
+        if (this.link) this.link.packetFull = Number(sc.packetFull) || 0;
+        this.run.stream = { checkpoints: !!sc.checkpoints, packetFull: Number(sc.packetFull) || 0, beamOff: !!program.beamOff };
         // the controller's own estimate (as converted, after any registration marks) is the one shown
         if (program.estimated) job.seconds = Math.round(program.seconds);
         since = Date.now();
@@ -822,7 +833,7 @@ class Machine {
       const reason = result === 'Stopped' ? (runRef && runRef.stopReason ? runRef.stopReason : 'Stopped') + ' at ' + Math.round((this.st.progress || 0) * 100) + ' %' : null;
       if (reason) this.log(job.name + ': ' + reason);
       this.store.finish(job, result, startedAt, this.cfg.removeDone, reason);
-      if (timeline.length && this.store.saveRun) this.store.saveRun(job, { startedAt, result, estimate: program ? program.seconds : null, steps: program ? program.segments.filter((s) => s.kind === 'stream').flatMap((s) => s.steps) : [], timeline, placement: runRef.placement, ...(zRun ? { z: { dry: zRun.dry, log: zRun.log.map((e) => [e[0] - since, e[1], e[2], e[3]]) } } : {}) });
+      if (timeline.length && this.store.saveRun) this.store.saveRun(job, { startedAt, result, estimate: program ? program.seconds : null, steps: program ? program.segments.filter((s) => s.kind === 'stream').flatMap((s) => s.steps) : [], timeline, placement: runRef.placement, ...(runRef.stream ? { stream: runRef.stream } : {}), ...(zRun ? { z: { dry: zRun.dry, log: zRun.log.map((e) => [e[0] - since, e[1], e[2], e[3]]) } } : {}) });
       // a run saved: the server fits the screen's head drawing to it (follow-fit.js)
       if (timeline.length && this.onRunSaved) { try { this.onRunSaved(job, result, { markSec: runRef.markSec || null }); } catch (e) { /* never stops the run ending */ } }
       this.run = null;

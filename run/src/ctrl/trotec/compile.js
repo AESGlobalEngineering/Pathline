@@ -176,9 +176,23 @@ const units = (S) => ({
   toMm: (ux, uy) => [ux * S.unit - S.off[0], uy * S.unit - S.off[1]]
 });
 
-function compile(plan, cfg) {
+// Checkpoints (cfg.stream.checkpoints): progress markers inside a step, where the head stops or
+// turns anyway (a cut's end, the beam going off before the travel; every few engraving lines), so
+// the laser says exactly where along the job it is between the steps' own markers (J0138's
+// engraving: one marker in 26 s). Numbered from CHECK0, clear of the steps' (step i + 1): what
+// reads the steps' markers passes them by. Each step lists its own: checks [[n, at]], at the
+// cut run (0-based) it follows the end of, or the engraving line.
+const CHECK0 = 32768;
+
+// opts.beamOff: the job as it is, every power level 0 and no air (a timing test: the head moves
+// exactly as it would, as it does on every travel, where power level 0 is what's selected)
+function compile(plan, cfg, opts = {}) {
   const S = settings(cfg);
   const U = units(S);
+  const OFF = !!(opts && opts.beamOff);
+  const CK = !!(cfg.stream && cfg.stream.checkpoints);
+  let ckN = CHECK0, checks = [];
+  const check = (at) => { if (!CK || ckN > 0xffff) return; out(TT.progressMarker(ckN)); checks.push([ckN, at]); ckN++; };
   const segments = [];
   const warnings = plan.warnings.slice();
   let seg = null;
@@ -214,9 +228,9 @@ function compile(plan, cfg) {
     const pc = p.powerCorrection !== null ? p.powerCorrection : S.pcCut;
     st.planner = plannerFor(p.planning);
     out(TT.setParam8(KEY.LaserSource, S.source), TT.powerCorrectionOn(), TT.setParam16(KEY.PowerCorrection, Math.round(pc * 100)));
-    out(TT.definePowerLevels([0, 0, p.power]), TT.commit());
+    out(TT.definePowerLevels([0, 0, OFF ? 0 : p.power]), TT.commit());
     out(TT.frequency(p.freq));
-    air(p.air && cfg.f.air !== false);
+    air(!OFF && p.air && cfg.f.air !== false);
     out(TT.commit(), TT.selectPowerLevel(0), TT.commit());
     out(TT.setParam8(KEY.AccelX, 9), TT.setParam8(KEY.AccelY, 9), TT.setParam8(KEY.AccelXY, 9));
     out(...plannerCmds(st.planner, false), TT.commit());
@@ -230,10 +244,10 @@ function compile(plan, cfg) {
     const pc = p.powerCorrection !== null ? p.powerCorrection : S.pcEngrave;
     out(TT.setParam8(KEY.LaserSource, S.source), TT.powerCorrectionOn(), TT.setParam16(KEY.PowerCorrection, 0));
     out(TT.setParam32(KEY.CutVelocity, U.v(S.travel)), TT.commit(), TT.selectPowerLevel(0));
-    air(p.air && cfg.f.air !== false);
+    air(!OFF && p.air && cfg.f.air !== false);
     out(TT.setParam8(KEY.AccelX, 9), TT.setParam8(KEY.AccelY, 9), TT.setParam8(KEY.AccelXY, 9));
     out(...plannerCmds('EngraveX', true), TT.commit());
-    out(TT.definePowerLevels([0, p.power]), TT.commit());
+    out(TT.definePowerLevels([0, OFF ? 0 : p.power]), TT.commit());
     out(TT.setParam32(KEY.RasterVelocity, U.v(p.speed)), TT.setParam32(KEY.CutVelocity, U.v(S.max)));
     out(TT.setParam16(KEY.PowerCorrection, Math.round(pc * 100)));
     // PPI mode 5 and the {5k, 5k−1, 5k+1} table are what Ruby sent for 500 DPI.
@@ -268,7 +282,9 @@ function compile(plan, cfg) {
     let cutSec = 0;
     const speed = Math.min(p.speed, S.max);
     const prof = cutProfile(P, cfg);
-    for (const run of step.runs) {
+    for (const [ri, run] of step.runs.entries()) {
+      // (a checkpoint at the end of the run before: the beam is off, the head stops for the travel)
+      if (ri) check(ri - 1);
       // travel with the beam off
       out(TT.selectPowerLevel(0), TT.commit());
       out(TT.setParam64(KEY.MaxTangentialAcc, T.a), TT.commit());
@@ -316,7 +332,10 @@ function compile(plan, cfg) {
     const uS = U.x(xs);
     const uE = U.x(xe);
     const len = uE - uS;
+    // a checkpoint every so many lines, about a second's worth, at the turn before the next line
+    const every = Math.max(1, Math.round(1 / Math.max(0.05, E.secPerLine)));
     lines.forEach((ln, k) => {
+      if (k && k % every === 0) check(k - 1);
       const fwd = !step.bidi || k % 2 === 0;
       const uy = U.y(ln.y);
       const edges = [];
@@ -354,17 +373,18 @@ function compile(plan, cfg) {
     // jerk limit). Engraving from the lines sent (engraveLines: Pathline's time ran 10× long)
     let sec = step.seconds;
     parts = null;
+    checks = [];
     if (step.op === 'cut') sec = cut(step);
     else if (step.op === 'engrave') sec = engrave(step);
     out(TT.progressMarker(step.i + 1));
-    seg.steps.push({ i: step.i, marker: step.i + 1, seconds: sec, ...(parts ? { parts } : {}) });
+    seg.steps.push({ i: step.i, marker: step.i + 1, seconds: sec, ...(parts ? { parts } : {}), ...(checks.length ? { checks } : {}) });
     seg.seconds += sec;
     seg.trace.push(...trace(step));
   }
   end();
   for (const s of segments) if (s.kind === 'stream') s.data = Buffer.concat(s.cmds);
   const seconds = segments.reduce((a, s) => a + (s.seconds || 0), 0);
-  return { ctrl: 'trotec', name: plan.name, segments, seconds, estimated: true, warnings };
+  return { ctrl: 'trotec', name: plan.name, segments, seconds, estimated: true, warnings, ...(OFF ? { beamOff: true } : {}) };
 }
 
 // File to save: the data-lane bytes of every stream, plus a readable listing.
