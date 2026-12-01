@@ -79,7 +79,8 @@ function fit(dataDir, cfg, opts = {}) {
   for (const f of files) {
     let run;
     try { run = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { continue; }
-    if (run.result !== 'Completed') continue;
+    // (nor a continued job's run: only what was left of the job, after a stop)
+    if (run.result !== 'Completed' || run.resume) continue;
     // (a pause would count as working time)
     if ((run.timeline || []).some((t) => t[4] === 'paused')) continue;
     const busy = (run.timeline || []).filter((t) => t[4] === 'busy');

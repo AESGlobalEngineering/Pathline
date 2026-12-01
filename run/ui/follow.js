@@ -146,7 +146,8 @@
         for (const [y0, cnt] of rows.runs) {
           for (let c = 0; c < cnt; c++, r++) {
             const y = y0 + c * (rows.dy || 0);
-            const back = rows.bidi !== false && r % 2 === 1;
+            // (r0: a continued job's lines already done, so each line left goes the way it's sent)
+            const back = rows.bidi !== false && (r + (rows.r0 || 0)) % 2 === 1;
             const x0 = back ? rows.xe : rows.xs, sg = back ? -1 : 1;
             if (r === 0) go([x0, y], i);
             else add(cur, [x0, y], turn, 'step', i);

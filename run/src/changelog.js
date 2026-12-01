@@ -5,6 +5,13 @@
 
 module.exports = [
   {
+    version: '0.7.29', date: '1 Dec 2026',
+    added: [
+      'Continue a stopped job from where the laser got to (Trotec). After a power cut, the laser switched off or unplugged, or Stop, a job the laser had got part way through shows where it stopped ("Stopped after line 340 of 900 in part 3 of 4") and a Continue button: the parts the laser said were done are left out, an engraving picks up within a second of where it stopped, and a cut it was part way along is cut again from its start. It runs where it was anchored, and print and cut reads its marks again first. Start still runs the whole job again.',
+      'Trotec: checkpoints are on. The laser reports its place inside each step (every second or so of engraving), which is what lets Continue pick up mid-engraving. A beam-off test of the engraving calibration took 287.9 s with and without them.'
+    ]
+  },
+  {
     version: '0.7.28', date: '1 Dec 2026',
     added: [
       'Trotec: beam-off timing runs. A job sent with the beam off runs exactly as it would, with every power level at 0 and no air, so the head drawing and the time estimates can be learnt without cutting anything.',

@@ -16,6 +16,14 @@ const { Vision, reach, reachInfo, fitInfo, placementCheck } = require('./vision/
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const busyErr = (msg) => Object.assign(new Error(msg), { code: 409 });
 
+// Where a stopped job got to (job.reached), in words: "part 5 of 12", "line 340 of 900 in part 3 of 4"
+function reachedText(r) {
+  if (!r) return 'the start';
+  const part = r.k ? 'part ' + r.k + (r.of ? ' of ' + r.of : '') : 'step ' + (r.i + 1);
+  if (!Number.isInteger(r.sub)) return part;
+  return (r.op === 'engrave' ? 'line ' : 'cut ') + (r.sub + 1) + (r.n ? ' of ' + r.n : '') + ' in ' + part;
+}
+
 class Machine {
   // opts.vision: options for the head camera (sim: the simulated camera's scene, for --sim)
   constructor(cfg, store, log, opts = {}) {
@@ -532,6 +540,8 @@ class Machine {
       this.batch = [];
     }
     if (!job) return { state: this.st.state, message: 'Nothing queued' };
+    // b.resume (continueJob only): where the stopped job had got to; what's done is left out
+    const resume = b.resume && b.id && job.id === b.id ? b.resume : null;
     // the head Z axis: focus set, the sheet scanned, the axis ready (before anything moves)
     if (this.zaxis) { try { this.zaxis.check(); } catch (e) { throw busyErr('"' + job.name + '": ' + e.message); } }
     // where the head is as Start is pressed: the anchor (if on), and where it goes back to after
@@ -540,7 +550,7 @@ class Machine {
     const back = p0 && Number.isFinite(p0.x) && Number.isFinite(p0.y) ? { x: p0.x, y: p0.y } : null;
     // Anchor to toolhead switched on: the job's top-left corner goes where the head is now, as
     // Start is pressed (not where it was when the switch was turned on)
-    if (job.anchorAtStart) {
+    if (job.anchorAtStart && !resume) {
       const pos = this.st.pos;
       if (this.st.link !== 'online' || !pos || !Number.isFinite(pos.x)) throw busyErr('"' + job.name + '" is anchored to the toolhead, but the head position isn\'t known');
       const at = { x: +pos.x.toFixed(3), y: +pos.y.toFixed(3) };
@@ -579,9 +589,13 @@ class Machine {
       this.log('beam off for ' + job.name + ': every power level 0, no air (a timing test)');
     }
     if (pkg.toolpath.some((s) => s.type === 'feed') && this.link && this.link.readU && !this.link.relMoves) opts.uStart = await this.link.readU().catch(() => 0);
+    if (resume) opts.resume = { i: resume.i, sub: Number.isInteger(resume.sub) ? resume.sub : null };
     // RDD6584: jobs run relative to home (the controller's origin, where the head parks): the
     // job's coordinates are Pathline's, measured from the bed's top right corner, as they are
     try { program = this.compile(pkg, opts); } catch (e) { throw Object.assign(new Error('Couldn\'t convert "' + job.name + '": ' + e.message), { code: 409 }); }
+    if (resume && !program.segments.some((s) => s.kind === 'stream' && s.steps.length)) throw busyErr('"' + job.name + '" has nothing left to do: the laser had finished it');
+    // the job's toolpath steps that do work, in order: where a stopped job got to, as "part k of n"
+    const more = { resume, work: (pkg.toolpath || []).map((s, i) => (validate.WORK.has(s.type) ? i : -1)).filter((i) => i >= 0) };
     // print and cut: the Trotec's head camera reads the marks first, then the job is moved onto them
     const marks = program.segments.some((s) => s.kind === 'inspect');
     const camera = marks && this.cfg.controller === 'trotec' && this.cfg.vision && this.cfg.vision.enabled;
@@ -639,19 +653,20 @@ class Machine {
           if (this.zaxis) this.run.z = this.zaxis.prepare(placed);
         }
         try { return this.compile(placed, opts); } catch (e) { throw new Error('Couldn\'t convert "' + job.name + '" after reading its marks: ' + e.message); }
-      }, back);
+      }, back, null, more);
       return { state: 'running', job: job.id };
     }
     // the head Z axis: the nozzle's height along the job (or why it can't be followed)
     let z = null;
     if (this.zaxis) { try { z = this.zaxis.prepare(pkg); } catch (e) { throw busyErr('"' + job.name + '": ' + e.message); } }
-    this.execute(job, program, null, back, z);
+    this.execute(job, program, null, back, z, more);
     return { state: 'running', job: job.id };
   }
 
   // prepare(ctl, status): work done before the job is sent (reading registration marks), giving
   // the program to send; back: where the head was at Start (it goes back there once the job is done)
-  execute(job, program, prepare, back, z) {
+  // more: { resume (continuing a stopped job from there), work (the toolpath steps that do work) }
+  execute(job, program, prepare, back, z, more = {}) {
     const ctl = { aborted: false, paused: false };
     const startedAt = new Date().toISOString();
     // placement: where the job was put (anchored at the head; print and cut adds its marks), kept
@@ -659,13 +674,37 @@ class Machine {
     // (and the bed map it was sent through, by when it was made: data/bedmaps.json keeps them)
     const vm = this.cfg.vision;
     const mapAt = this.cfg.controller === 'trotec' && vm && vm.enabled && vm.mapOn !== false && vm.map ? vm.mapAt || 'unknown' : null;
-    this.run = { job, program, ctl, startedAt, z: z || null, placement: { anchor: job.anchor ? { x: job.anchor.x, y: job.anchor.y } : null, mapAt } };
+    const resume = more.resume || null;
+    this.run = { job, program, ctl, startedAt, z: z || null, resume, placement: { anchor: job.anchor ? { x: job.anchor.x, y: job.anchor.y } : null, mapAt } };
     const runRef = this.run;
     job.status = 'running';
     job.progress = 0;
+    // where the job has got to, kept with it as the laser reports it (a power cut, the laser
+    // switched off: Continue picks up from there). A fresh run starts with none; continuing keeps
+    // where it was until the laser reports further
+    if (!resume) job.reached = null;
+    const work = Array.isArray(more.work) ? more.work : [];
     this.store.flush();
     this.st.marks = null;
-    Object.assign(this.st, { state: 'running', job: job.id, progress: 0, marker: null, message: prepare ? 'Reading registration marks' : 'Running ' + job.name });
+    Object.assign(this.st, { state: 'running', job: job.id, progress: 0, marker: null, message: prepare ? 'Reading registration marks' : (resume ? 'Continuing ' : 'Running ') + job.name });
+    // continuing: the screen draws what's left (the package it's given changes: placed)
+    if (resume) this.st.placed = job.id + ':resume:' + Date.now();
+    const reachOf = (steps, m) => {
+      for (const s of steps) {
+        if (s.marker === m) return { i: s.i, sub: null, op: s.op, n: s.n };
+        const c = (s.checks || []).find((q) => q[0] === m);
+        if (c) return { i: s.i, sub: c[1], op: s.op, n: s.n };
+      }
+      return null;
+    };
+    // further along than where it had got to (markers only go forward; a checkpoint is inside its step)
+    const further = (r, was) => !was || r.i > was.i || (r.i === was.i && Number.isInteger(was.sub) && (!Number.isInteger(r.sub) || r.sub > was.sub));
+    const reach = (r) => {
+      if (!further(r, job.reached)) return;
+      const k = work.indexOf(r.i);
+      job.reached = { i: r.i, sub: r.sub, op: r.op || null, n: Number.isFinite(r.n) ? r.n : null, k: k >= 0 ? k + 1 : null, of: work.length || null, anchor: runRef.placement.anchor, at: new Date().toISOString() };
+      this.saveReached();
+    };
     let total = 1;
     let doneSec = 0;
     // [ms since the stream started, x, y, marker, state, 'p' for a status check while the buffer
@@ -700,7 +739,9 @@ class Machine {
         if (this.link) this.link.packetFull = Number(sc.packetFull) || 0;
         this.run.stream = { checkpoints: !!sc.checkpoints, packetFull: Number(sc.packetFull) || 0, beamOff: !!program.beamOff };
         // the controller's own estimate (as converted, after any registration marks) is the one shown
-        if (program.estimated) job.seconds = Math.round(program.seconds);
+        // (not a continuation's: that's only what was left)
+        if (program.estimated && !resume) job.seconds = Math.round(program.seconds);
+        if (resume) this.log('continuing ' + job.name + ' after ' + reachedText(job.reached) + ' (' + Math.round(program.seconds) + ' s left)');
         since = Date.now();
         // the head Z axis follows the job from here
         if (this.zaxis && this.run.z) this.zaxis.begin(this.run.z, job, since);
@@ -740,6 +781,7 @@ class Machine {
           let from = null, moved = 0; // where the head was as the segment went, and how far it got from there
           try { const p0 = await this.link.poll(); this.apply(p0); stale = p0.marker; from = p0.pos; } catch (e) { stale = this.link.lastReply ? this.link.lastReply.marker : undefined; }
           let fresh = !stale;
+          let lastSeen = null;
           const follow = (p) => {
             if (from && p.pos && Number.isFinite(from.x) && Number.isFinite(p.pos.x)) moved = Math.max(moved, Math.hypot(p.pos.x - from.x, p.pos.y - from.y));
             if (!fresh && p.marker !== undefined && p.marker !== stale) fresh = true;
@@ -755,6 +797,8 @@ class Machine {
             if (p.marker && seg.steps.some((s) => s.marker === p.marker)) {
               if (!mark || mark.m !== p.marker) mark = { m: p.marker, at: active };
             }
+            // a part or checkpoint the laser says is done: kept with the job (Continue after a power cut)
+            if (p.marker && p.marker !== lastSeen) { lastSeen = p.marker; const r = reachOf(seg.steps, p.marker); if (r) reach(r); }
             // the last part the laser reported done: the screen looks for the head on the next one
             this.st.marker = mark ? mark.m : null;
             const est = mark ? markerSec(mark.m) + Math.min(active - mark.at, stepSec(mark.m + 1)) : Math.min(active, seg.steps.length ? seg.steps[0].seconds : seg.seconds);
@@ -831,9 +875,13 @@ class Machine {
         } catch (e) { this.log('return to start: ' + e.message); }
       }
       const reason = result === 'Stopped' ? (runRef && runRef.stopReason ? runRef.stopReason : 'Stopped') + ' at ' + Math.round((this.st.progress || 0) * 100) + ' %' : null;
-      if (reason) this.log(job.name + ': ' + reason);
+      if (reason) this.log(job.name + ': ' + reason + (job.reached ? ' (done up to ' + reachedText(job.reached) + ': Continue picks up after it)' : ''));
+      // done: nothing to continue from
+      if (result === 'Completed') job.reached = null;
+      if (this.reachTimer) { clearTimeout(this.reachTimer); this.reachTimer = null; }
       this.store.finish(job, result, startedAt, this.cfg.removeDone, reason);
-      if (timeline.length && this.store.saveRun) this.store.saveRun(job, { startedAt, result, estimate: program ? program.seconds : null, steps: program ? program.segments.filter((s) => s.kind === 'stream').flatMap((s) => s.steps) : [], timeline, placement: runRef.placement, ...(runRef.stream ? { stream: runRef.stream } : {}), ...(zRun ? { z: { dry: zRun.dry, log: zRun.log.map((e) => [e[0] - since, e[1], e[2], e[3]]) } } : {}) });
+      // (a continuation's run is only what was left: resume says from where, and the fits leave it out)
+      if (timeline.length && this.store.saveRun) this.store.saveRun(job, { startedAt, result, estimate: program ? program.seconds : null, steps: program ? program.segments.filter((s) => s.kind === 'stream').flatMap((s) => s.steps) : [], timeline, placement: runRef.placement, ...(runRef.stream ? { stream: runRef.stream } : {}), ...(runRef.resume ? { resume: runRef.resume } : {}), ...(zRun ? { z: { dry: zRun.dry, log: zRun.log.map((e) => [e[0] - since, e[1], e[2], e[3]]) } } : {}) });
       // a run saved: the server fits the screen's head drawing to it (follow-fit.js)
       if (timeline.length && this.onRunSaved) { try { this.onRunSaved(job, result, { markSec: runRef.markSec || null }); } catch (e) { /* never stops the run ending */ } }
       this.run = null;
@@ -869,6 +917,43 @@ class Machine {
     this.st.state = 'paused';
     this.st.message = 'Paused';
     return { state: 'paused' };
+  }
+
+  // where a job has got to, saved as the laser reports it: at once, or within 0.25 s when reports
+  // come faster (a job of many small parts reports several a second)
+  saveReached() {
+    const now = Date.now();
+    if (now - (this.reachAt || 0) >= 250) { this.reachAt = now; try { this.store.flush(); } catch (e) { /* the next one */ } return; }
+    if (!this.reachTimer) {
+      this.reachTimer = setTimeout(() => { this.reachTimer = null; this.reachAt = Date.now(); try { this.store.flush(); } catch (e) { /* the next one */ } }, 250);
+    }
+  }
+
+  // Continue a stopped job (a power cut, the laser switched off or disconnected, Stop) from where
+  // the laser last reported: the parts it said were done are left out (an engraving step from the
+  // line after its last checkpoint; a cut it was part way along is cut again from its start).
+  // Where it was anchored stays; print and cut reads its marks again. The Trotec only, for now
+  async continueJob(id) {
+    if (this.run) throw busyErr('A job is running');
+    const job = this.store.get(id);
+    if (!job) throw Object.assign(new Error('No such job'), { code: 404 });
+    const r = job.reached;
+    if (job.status !== 'stopped' || !r || !Number.isInteger(r.i)) throw busyErr('"' + job.name + '" has nowhere to continue from: Start runs it from the beginning');
+    if (this.cfg.controller !== 'trotec') throw busyErr('Continue is for the Trotec: Start runs "' + job.name + '" from the beginning');
+    if (this.zaxis) throw busyErr('Continue doesn\'t work with the head Z axis yet: Start runs "' + job.name + '" from the beginning');
+    this.guard();
+    this.store.requeue(id, true);
+    this.store.setAnchor(id, r.anchor ? { x: r.anchor.x, y: r.anchor.y } : null, false);
+    try {
+      const out = await this.start({ id, resume: { i: r.i, sub: r.sub } });
+      if (!out.job) throw busyErr(out.message || 'Didn\'t start');
+      return out;
+    } catch (e) {
+      // not started: still stopped, where it had got to
+      const j = this.store.get(id);
+      if (j && j.status === 'queued') { j.status = 'stopped'; j.anchor = null; j.anchorAtStart = this.store.anchorDefault(id); this.store.flush(); }
+      throw e;
+    }
   }
 
   async resume() {

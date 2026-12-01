@@ -56,10 +56,12 @@ const BASE = {
   vision: { enabled: false },    // the Trotec's head camera (vision/vision.js DEFAULTS for the rest)
   zaxis: { enabled: false },     // the head Z axis and height sensor (zaxis/index.js DEFAULTS for the rest)
   trotec: { unit: 0.010125, offset: [14.833125, 9.527625], laserSource: 5, travelSpeed: 700, maxSpeed: 2000, travel: 'standard', airOutput: 4, overscan: 10, cutPowerCorrection: 15, engravePowerCorrection: 20 },
-  // Trotec job streaming, while they're tried (outside `trotec`, so changing them doesn't reconnect):
-  // checkpoints, progress markers inside steps (compile.js); packetFull, the data per packet while
-  // the laser's buffer is full (bytes; 0: MAX_DATA as always, link.js)
-  stream: { checkpoints: false, packetFull: 0 },
+  // Trotec job streaming (outside `trotec`, so changing them doesn't reconnect): checkpoints,
+  // progress markers inside steps (compile.js): on, as J0076's engraving took 287.9 s with and
+  // without its 292 (beam off, 1 Dec), and Continue after a stop picks up within a second of
+  // engraving, not from the step's start. packetFull, the data per packet while the laser's buffer
+  // is full (bytes; 0: MAX_DATA as always, link.js): still being tried
+  stream: { checkpoints: true, packetFull: 0 },
   type: 'laser',                 // 'laser' or 'plotter' (Trotec: always laser; Ruida: from the model)
   ruida: { model: 'RDC6442G', magic: 0x88, origin: 'tr' },
   // plotters only

@@ -43,6 +43,8 @@ function loadRuns(dataDir, opts = {}) {
     if (out.length >= (opts.max || 16) || reports >= (opts.reports || 12000)) break;
     let run, pkg;
     try { run = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (e) { continue; }
+    // (a continued job's run is only what was left: replayed as the whole job, it wouldn't fit)
+    if (run.resume) continue;
     const busy = (run.timeline || []).filter((t) => t[4] === 'busy' && t[1] != null).length;
     // (60 reports: the 87 s calibration of fast cuts had ~170)
     if (busy < (opts.minReports || 60)) continue;

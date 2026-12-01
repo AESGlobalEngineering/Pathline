@@ -515,6 +515,8 @@ function start(opts = {}) {
     'POST /start': (b) => machine.start(b || {}),
     // Ruida: put a queued job into the controller's memory, to run later from its panel
     'POST /send': (b) => machine.sendToMachine(b && b.id),
+    // a stopped job from where the laser last said it had got to (a power cut, say)
+    'POST /continue': (b) => machine.continueJob(b && b.id),
     'POST /pause': () => machine.pause(),
     'POST /resume': () => machine.resume(),
     // (who stopped it goes into History: this screen, or Pathline on another computer)
@@ -600,6 +602,29 @@ function start(opts = {}) {
       if (rowsCache.size > 20) rowsCache.delete(rowsCache.keys().next().value);
     }
     return rowsCache.get(key);
+  }
+
+  // A job being continued, as what's left: the toolpath steps done become { type: 'done' } (kept, so
+  // each step keeps its place and marker), and an engraving step begun loses the lines done (r0:
+  // how many, so each line left still goes the way it's sent). A cut begun is drawn whole.
+  function resumeView(pkg, R) {
+    const sub = Number.isInteger(R.sub) ? R.sub : null;
+    const toolpath = (pkg.toolpath || []).map((s, i) => (s.type !== 'inspect' && (i < R.i || (i === R.i && sub === null)) ? { type: 'done' } : s));
+    let rows = pkg.rows;
+    const r = rows && rows[R.i];
+    if (r && sub !== null && Array.isArray(r.runs)) {
+      let skip = sub + 1;
+      const runs = [];
+      for (const [y, c] of r.runs) {
+        if (skip >= c) { skip -= c; continue; }
+        runs.push([+(y + skip * (r.dy || 0)).toFixed(4), c - skip]);
+        skip = 0;
+      }
+      const n = runs.reduce((a, q) => a + q[1], 0);
+      rows = { ...rows, [R.i]: n ? { ...r, runs, n, y0: runs[0][0], r0: sub + 1, sec: +((r.sec * n) / r.n).toFixed(3) } : undefined };
+      if (!n) delete rows[R.i];
+    }
+    return { ...pkg, toolpath, ...(rows ? { rows } : {}) };
   }
 
   function exportJob(id, format, ctrlName) {
@@ -922,8 +947,10 @@ function start(opts = {}) {
           const id = decodeURIComponent(m[1]);
           // running print and cut: the job as moved onto the marks it found (status.placed says when)
           const run = machine.run;
-          if (run && run.placed && run.job.id === id) return send(res, 200, withRows(id, { ...run.placed, placed: machine.st.placed }));
-          return send(res, 200, withRows(id, store.get(id) ? store.runPkg(id) : store.pkg(id)));
+          const mine = run && run.job.id === id;
+          const out = mine && run.placed ? withRows(id, { ...run.placed, placed: machine.st.placed }) : withRows(id, store.get(id) ? store.runPkg(id) : store.pkg(id));
+          // continuing a stopped job: what's left of it (the screen draws the head along that)
+          return send(res, 200, mine && run.resume ? { ...resumeView(out, run.resume), placed: machine.st.placed } : out);
         }
         // anchor the job's top-left corner to the head: where the head is when Start is pressed
         // (machine.start takes the position), for that run only. { clear: true } puts it back

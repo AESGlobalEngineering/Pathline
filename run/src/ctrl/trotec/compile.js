@@ -269,8 +269,10 @@ function compile(plan, cfg, opts = {}) {
   const TS = cfg.timeScale || {};
   const within = (v, lo, hi) => (Number.isFinite(v) && v >= lo && v <= hi ? v : 1);
   const kCut = within(TS.cut, 0.7, 1.4), kTravel = within(TS.travel, 0.6, 1.5), kEngrave = within(TS.engrave, 0.6, 1.6);
-  let parts = null;
-  const cut = (step) => {
+  let parts = null, lastLines = 0;
+  // skip: continuing a job that stopped (opts.resume), the runs or lines of this step already done
+  // (through that one, 0-based; −1 none)
+  const cut = (step, skip = -1) => {
     const p = step.proc;
     setupCut(p);
     const P = PLANNER[st.planner];
@@ -283,8 +285,9 @@ function compile(plan, cfg, opts = {}) {
     const speed = Math.min(p.speed, S.max);
     const prof = cutProfile(P, cfg);
     for (const [ri, run] of step.runs.entries()) {
+      if (ri <= skip) continue;
       // (a checkpoint at the end of the run before: the beam is off, the head stops for the travel)
-      if (ri) check(ri - 1);
+      if (ri > skip + 1) check(ri - 1);
       // travel with the beam off
       out(TT.selectPowerLevel(0), TT.commit());
       out(TT.setParam64(KEY.MaxTangentialAcc, T.a), TT.commit());
@@ -324,18 +327,20 @@ function compile(plan, cfg, opts = {}) {
     return travelSec * kTravel + cutSec * kCut;
   };
 
-  const engrave = (step) => {
+  const engrave = (step, skip = -1) => {
     const p = step.proc;
     setupEngrave(p);
     const E = engraveLines(step, S);
     const { lines, xs, xe } = E;
+    lastLines = lines.length;
     const uS = U.x(xs);
     const uE = U.x(xe);
     const len = uE - uS;
     // a checkpoint every so many lines, about a second's worth, at the turn before the next line
     const every = Math.max(1, Math.round(1 / Math.max(0.05, E.secPerLine)));
     lines.forEach((ln, k) => {
-      if (k && k % every === 0) check(k - 1);
+      if (k <= skip) return;
+      if (k > skip + 1 && k % every === 0) check(k - 1);
       const fwd = !step.bidi || k % 2 === 0;
       const uy = U.y(ln.y);
       const edges = [];
@@ -346,19 +351,27 @@ function compile(plan, cfg, opts = {}) {
       out(fwd ? TT.moveXPlus(len) : TT.moveXMinus(len), TT.switchTableBW(runs), TT.commit());
     });
     if (!lines.length) { warnings.push('Step ' + (step.i + 1) + ' (' + p.name + '): nothing to engrave'); return 0; }
+    const f = skip + 1, left = lines.length - f;
+    if (left <= 0) { parts = { travel: 0, engrave: 0 }; return 0; }
     // the time: travel to the first line, then each line across and back (engraveLines)
     const T = travelTiming(travelLimits(cfg, PLANNER[st.planner] || PLANNER.Standard, S.travel), cfg);
-    // (the first line always goes left to right)
-    const first = [xs, lines[0].y];
+    // (the first line always goes left to right; continuing, the first one left)
+    const first = [!step.bidi || f % 2 === 0 ? xs : xe, lines[f].y];
     const travel = moveTime(Math.hypot(first[0] - head[0], first[1] - head[1]), Math.min(T.v, S.max), T.a, T.j) + (T.h || 0);
     const last = lines[lines.length - 1];
     head = [!step.bidi || (lines.length - 1) % 2 === 0 ? xe : xs, last.y];
-    const eng = Math.max(0.5 * lines.length * E.secPerLine, lines.length * E.secPerLine + E.lead);
+    const eng = Math.max(0.5 * left * E.secPerLine, left * E.secPerLine + E.lead);
     parts = { travel: +travel.toFixed(3), engrave: +eng.toFixed(3) };
     return travel * kTravel + eng * kEngrave;
   };
 
+  // opts.resume { i, sub }: continuing a job that stopped. The laser had reported toolpath step i
+  // done (sub null), or step i's cut runs / engraving lines up to sub (its checkpoints). What's done
+  // is left out; registration marks stay, to be read again (the sheet is found where it lies now)
+  const R = opts && opts.resume && Number.isInteger(opts.resume.i) ? opts.resume : null;
   for (const step of plan.steps) {
+    if (R && step.op !== 'inspect' && (step.i < R.i || (step.i === R.i && !Number.isInteger(R.sub)))) continue;
+    const skip = R && step.i === R.i && Number.isInteger(R.sub) ? R.sub : -1;
     if (step.op === 'dwell' || step.op === 'inspect') {
       end();
       // a registration mark: the camera moves to it, settles and looks (learnt per machine)
@@ -374,10 +387,12 @@ function compile(plan, cfg, opts = {}) {
     let sec = step.seconds;
     parts = null;
     checks = [];
-    if (step.op === 'cut') sec = cut(step);
-    else if (step.op === 'engrave') sec = engrave(step);
+    let n = null;
+    if (step.op === 'cut') { sec = cut(step, skip); n = step.runs.length; }
+    else if (step.op === 'engrave') { sec = engrave(step, skip); n = lastLines; }
     out(TT.progressMarker(step.i + 1));
-    seg.steps.push({ i: step.i, marker: step.i + 1, seconds: sec, ...(parts ? { parts } : {}), ...(checks.length ? { checks } : {}) });
+    // (op and n, the cut runs or engraving lines: where a stopped job got to, in words)
+    seg.steps.push({ i: step.i, marker: step.i + 1, seconds: sec, op: step.op, ...(n !== null ? { n } : {}), ...(skip >= 0 ? { from: skip + 1 } : {}), ...(parts ? { parts } : {}), ...(checks.length ? { checks } : {}) });
     seg.seconds += sec;
     seg.trace.push(...trace(step));
   }

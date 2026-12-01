@@ -164,7 +164,8 @@ console.log('Trotec job stream');
 }
 {
   // engrave: 20 × 20 mm box at 500 DPI (capture §4.7: 417 lines, 10 mm run-up, 1975 units on)
-  const cfg = config.defaults('trotec');
+  // (checkpoints off: what's sent without them; they're tried below)
+  const cfg = { ...config.defaults('trotec'), stream: { checkpoints: false, packetFull: 0 } };
   const box = [100, 100, 120, 120];
   const pkg = {
     format: 'lrc-job-package', version: 1, job: { name: 'box' }, machine: { type: 'laser' },
@@ -203,6 +204,28 @@ console.log('Trotec job stream');
   const lvOff = offCmds.filter((c) => c.name === 'DEFINEPOWERLEVELS').map((c) => c.v.join(','));
   ok(off.beamOff && lvOff.length && lvOff.every((v) => /^0(,0)*$/.test(v)) && JSON.stringify(offCmds.filter((c) => c.name !== 'DEFINEPOWERLEVELS')) === JSON.stringify(cmds.filter((c) => c.name !== 'DEFINEPOWERLEVELS')),
     'beam off: every power level 0, everything else the same', lvOff.join(' / '));
+  // Continue after a stop (opts.resume): lines 0–99 done (the checkpoint after line 99), the rest
+  // sent exactly as in the whole job, each line the way it went then; the time only what's left
+  const rs = trotec.compile(plan.build(pkg), cfg, { resume: { i: 0, sub: 99 } }).segments[0];
+  const rsCmds = sf.decodeData(rs.data);
+  const rsT = rsCmds.filter((c) => c.name === 'SWITCHPOINTTABLE_BW'), rsL = rsCmds.filter((c) => c.name === 'MOVEX_PLUS' || c.name === 'MOVEX_MINUS');
+  const ysAll = cmds.filter((c) => c.name === 'MOVEXY').map((c) => c.v.join(',')), ysRs = rsCmds.filter((c) => c.name === 'MOVEXY').map((c) => c.v.join(','));
+  ok(rsT.length === tables.length - 100 && JSON.stringify(ysRs) === JSON.stringify(ysAll.slice(100)) && JSON.stringify(rsL.map((c) => c.name)) === JSON.stringify(lens.slice(100).map((c) => c.name)),
+    'continuing after line 100: lines 101–' + tables.length + ' sent as in the whole job, each the same way', rsT.length + ' lines, first ' + (rsL[0] && rsL[0].name));
+  ok(rs.steps[0].from === 100 && rs.steps[0].n === tables.length && rs.steps[0].op === 'engrave' && rs.seconds < st.seconds * 0.8 && rs.seconds > st.seconds * 0.7,
+    'continuing: the step says from line 100 of ' + tables.length + ', and the time is the 76 % left', rs.seconds.toFixed(1) + ' of ' + st.seconds.toFixed(1) + ' s');
+  // a step done: left out, the next step whole (its marker as ever); marks would stay (read again)
+  const two = { ...pkg, toolpath: [pkg.toolpath[0], { ...pkg.toolpath[0], box: [200, 100, 220, 120] }] };
+  const rs2 = trotec.compile(plan.build(two), cfg, { resume: { i: 0, sub: null } });
+  const rs2s = rs2.segments.filter((s) => s.kind === 'stream').flatMap((s) => s.steps);
+  ok(rs2s.length === 1 && rs2s[0].i === 1 && rs2s[0].marker === 2 && !rs2s[0].from && sf.decodeData(rs2.segments[0].data).filter((c) => c.name === 'SWITCHPOINTTABLE_BW').length === tables.length,
+    'continuing after part 1 of 2: part 2 whole, marker 2', JSON.stringify(rs2s.map((s) => [s.i, s.marker])));
+  const rs3 = trotec.compile(plan.build(two), cfg, { resume: { i: 1, sub: null } });
+  ok(!rs3.segments.some((s) => s.kind === 'stream' && s.steps.length), 'continuing after the last part: nothing left to send');
+  // with checkpoints, continuing: the first one after the next second's lines, numbered as ever
+  const rsCk = trotec.compile(plan.build(pkg), ckCfg, { resume: { i: 0, sub: 99 } }).segments[0].steps[0];
+  ok(rsCk.checks && rsCk.checks.length && rsCk.checks.every((c) => c[1] > 100) && rsCk.checks[0][0] === 32768,
+    'continuing with checkpoints: each after a line still to come', JSON.stringify(rsCk.checks.slice(0, 3)));
   const perLine = 40 / 400 + 0.0782 + 2.295e-5 * 400 - 3.43 / 400 + 0.000288 * 10 + (0.261 * 0.048) / (1 + 0.048 / 0.15);
   const n = tables.length, want = n * perLine - 0.31;
   ok(Math.abs(st.parts.engrave - want) < 0.05, 'engraving time: ' + n + ' lines × ' + perLine.toFixed(4) + ' s − 0.31 s = ' + st.parts.engrave + ' s (' + want.toFixed(2) + ')', JSON.stringify(st.parts));
@@ -589,6 +612,65 @@ async function jogTests() {
     for (let i = 0; i < 40 && ms.run; i++) await new Promise((r) => setTimeout(r, 100));
     if (fault) ok(done[0] === 'Stopped' && ms.st.state === 'alarm' && /stopped the job itself \(FPGA Error Received 57\)/.test(ms.st.message), 'the laser throws the job away (FPGA error, buffers cleared): stopped, with its reason, not done', JSON.stringify({ done, state: ms.st.state, msg: ms.st.message }));
     else ok(done[0] === 'Completed' && ms.st.state === 'idle', 'a job the laser finishes: done', JSON.stringify({ done, state: ms.st.state }));
+  }
+
+  // Where a job got to is kept with it as the laser reports it (a power cut: Continue): a step's
+  // marker, that part done; a checkpoint, its lines up to there. Saved at once (the queue written);
+  // a stopped job keeps it, a finished one doesn't
+  for (const fault of [true, false]) {
+    let polls = 0, flushes = 0;
+    const seq = [undefined, 32768, 1, 32769, 32770, fault ? 32770 : 3];
+    const tl = {
+      send: async () => {},
+      poll: async () => {
+        const k = ++polls;
+        if (fault && k === 6) tl.fault = { at: Date.now(), text: 'Laser disconnected' };
+        return { state: k <= 6 ? 'busy' : 'idle', marker: seq[Math.min(k, seq.length) - 1], pos: { x: 10, y: 10, z: 0 } };
+      },
+      abort: async () => {}
+    };
+    const done = [];
+    const ms = new Machine({ ...config.defaults('trotec'), configured: true, trotec: { ...config.defaults('trotec').trotec, pollMs: 20 } }, { jobs: [], flush: () => { flushes++; }, finish: (j, r) => done.push(r), next: () => null }, () => {});
+    ms.link = tl;
+    Object.assign(ms.st, { link: 'online', pos: { x: 10, y: 10, z: 0 } });
+    const job = { id: 'J2', name: 'etch', anchor: { x: 5, y: 6 } };
+    const steps = [{ i: 0, marker: 1, seconds: 2, op: 'engrave', n: 100, checks: [[32768, 9]] }, { i: 2, marker: 3, seconds: 2, op: 'engrave', n: 50, checks: [[32769, 19], [32770, 39]] }];
+    ms.execute(job, { ctrl: 'trotec', seconds: 4, segments: [{ kind: 'stream', seconds: 4, steps }] }, null, null, null, { work: [0, 2] });
+    for (let i = 0; i < 60 && ms.run; i++) await new Promise((r) => setTimeout(r, 50));
+    if (fault) {
+      const r = job.reached || {};
+      ok(done[0] === 'Stopped' && r.i === 2 && r.sub === 39 && r.k === 2 && r.of === 2 && r.n === 50 && r.anchor && r.anchor.x === 5 && flushes >= 2,
+        'the laser lost at line 40 of part 2: kept with the job, line 40 of 50 in part 2 of 2, where it was anchored', JSON.stringify({ done, r, flushes }));
+    } else ok(done[0] === 'Completed' && job.reached === null, 'finished: nothing kept to continue from', JSON.stringify({ done, reached: job.reached }));
+  }
+  // Continue: queued again where it was anchored (not at the head), started from there
+  {
+    const job = { id: 'J3', name: 'etch', status: 'stopped', anchorAtStart: true, reached: { i: 2, sub: 39, anchor: { x: 5, y: 6 } } };
+    const calls = [];
+    const st = {
+      jobs: [job], get: (id) => (id === job.id ? job : null), flush: () => {}, anchorDefault: () => true,
+      requeue: (id, keep) => { calls.push(['requeue', keep]); job.status = 'queued'; },
+      setAnchor: (id, at, atStart) => { calls.push(['anchor', at, atStart]); job.anchor = at; job.anchorAtStart = atStart; }
+    };
+    const mc = new Machine({ ...config.defaults('trotec'), configured: true }, st, () => {});
+    mc.link = {};
+    Object.assign(mc.st, { link: 'online', pos: { x: 0, y: 0, z: 0 } });
+    let got = null;
+    mc.start = async (b) => { got = b; return { state: 'running', job: b.id }; };
+    await mc.continueJob('J3');
+    ok(got && got.id === 'J3' && got.resume.i === 2 && got.resume.sub === 39 && job.anchor.x === 5 && job.anchorAtStart === false,
+      'Continue: started from line 40 of part 2, anchored where it was (not at the head)', JSON.stringify({ got, calls }));
+    // it doesn't start (the lid open, say): still stopped, still where it got to
+    job.status = 'stopped';
+    mc.start = async () => { throw new Error('Lid is open'); };
+    let err = null;
+    try { await mc.continueJob('J3'); } catch (e) { err = e.message; }
+    ok(err === 'Lid is open' && job.status === 'stopped' && job.reached.sub === 39, 'Continue that can\'t start: the job stays stopped, where it got to', JSON.stringify({ err, status: job.status }));
+    const fresh = { id: 'J4', name: 'x', status: 'stopped', reached: null };
+    st.get = (id) => (id === 'J4' ? fresh : job);
+    let e2 = null;
+    try { await mc.continueJob('J4'); } catch (e) { e2 = e.message; }
+    ok(/nowhere to continue from/.test(e2 || ''), 'a job stopped before the laser reported anything: Continue says to Start it', e2);
   }
 }
 

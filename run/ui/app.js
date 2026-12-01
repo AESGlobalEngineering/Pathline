@@ -408,6 +408,16 @@ function bedTools() {
     '<button class="tb sm" data-a="zoomFit" style="height:38px">Fit</button></div>';
 }
 
+// A stopped job the laser had got part way through (src/machine.js continueJob: the Trotec)
+const canContinue = (j) => !!(j && j.status === 'stopped' && j.reached && Number.isInteger(j.reached.i) && cfg().controller === 'trotec');
+// where it got to, in words (as machine.js reachedText)
+function reachedText(r) {
+  if (!r) return 'the start';
+  const part = r.k ? 'part ' + r.k + (r.of ? ' of ' + r.of : '') : 'step ' + (r.i + 1);
+  if (!Number.isInteger(r.sub)) return part;
+  return (r.op === 'engrave' ? 'line ' : 'cut ') + (r.sub + 1) + (r.n ? ' of ' + r.n : '') + ' in ' + part;
+}
+
 function jobBox(pkg) {
   const b = [Infinity, Infinity, -Infinity, -Infinity];
   for (const s of (pkg && pkg.toolpath) || []) {
@@ -662,7 +672,8 @@ function queueView() {
     '<div class="qtop">' +
     '<div class="qinfo" data-keep="qinfo">' +
     '<div style="display:flex;flex-direction:column;gap:4px"><h1 style="margin:0;font-size:24px;font-weight:600;line-height:1.2">' + esc(shown ? shown.name : 'No job selected') + '</h1>' +
-    '<span style="color:var(--text-2)">' + esc(shown ? (shown.material || 'No material') + (cfg().configured ? ' · ' + cfg().name + ' · ' + ctrlName : '') : '') + '</span></div>' +
+    '<span style="color:var(--text-2)">' + esc(shown ? (shown.material || 'No material') + (cfg().configured ? ' · ' + cfg().name + ' · ' + ctrlName : '') : '') + '</span>' +
+    (canContinue(job) && !isRun ? '<span class="lbl" style="color:var(--text-2)">Stopped after ' + esc(reachedText(job.reached)) + '. Continue runs the rest; Start runs it all again.</span>' : '') + '</div>' +
     // the two switches first, always in the same place (the material's processes below can be long)
     '<div style="display:flex;flex-direction:column;gap:2px;padding-bottom:8px;border-bottom:1px solid var(--line-soft)">' +
     // pin the job's top-left corner to the head: where the head is when Start is pressed, for that
@@ -696,6 +707,8 @@ function queueView() {
     '<div class="qrun">' +
     '<button class="run-btn" data-a="startPause" aria-label="' + (st.state === 'running' ? 'Pause' : st.state === 'paused' ? 'Resume' : 'Start') + '"' + (!isRun && cantStart ? ' disabled' : '') + ' style="background:' + (st.state === 'running' ? 'var(--pause)' : 'var(--go)') + ';cursor:pointer">' + ic(st.state === 'running' ? ICON.pause : ICON.play, 28) + '</button>' +
     '<button class="run-btn stop" data-a="stop" aria-label="Stop" style="color:var(--err)">' + ic(ICON.stop, 24) + '</button>' +
+    // a stopped job (a power cut, the laser switched off): run what's left of it
+    (canContinue(job) ? '<button class="tb" data-a="continueJob" style="height:64px;padding:0 18px"' + (isRun || cantStart ? ' disabled' : '') + ' title="Run what\'s left: the parts the laser said were done are left out">' + ic(ICON.play) + 'Continue</button>' : '') +
     '<button class="tb" data-a="frame" style="height:64px;padding:0 18px"' + (!shown || isRun ? ' disabled' : '') + '>' + ic(ICON.frame) + 'Frame</button>' +
     // Ruida: Start runs the job now; Send to machine stores it on the controller, to run from its panel
     (cfg().controller === 'ruida' ? '<button class="tb" data-a="sendJob" style="height:64px;padding:0 18px"' + (!job || job.status !== 'queued' || isRun ? ' disabled' : '') + ' title="Store the job in the controller\'s memory, to run later from the machine\'s panel">' + ic('M12 4v11 M7 10l5 5 5-5 M5 20h14') + 'Send to machine</button>' : '') +
@@ -1496,6 +1509,11 @@ const H = {
     if (r.message) toast(r.message);
   },
   stop: act(async () => call('POST', API('/stop'), {})),
+  // a stopped job, from where the laser had got to
+  continueJob: act(async () => {
+    const r = await call('POST', API('/continue'), { id: ui.sel });
+    if (r.message) toast(r.message);
+  }),
   sendJob: act(async () => {
     if (!ui.sel) throw new Error('Select a job to send');
     toast('Sending to the machine…');
