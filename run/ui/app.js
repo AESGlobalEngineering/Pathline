@@ -87,6 +87,10 @@ async function refresh() {
     const st = S.status;
     // print and cut: once the marks are read the job is moved onto them; show and follow it there
     if (st.job) { const p = ui.pkgs[st.job]; if (p && p !== 'loading' && (p.placed || null) !== (st.placed || null)) { delete ui.pkgs[st.job]; follow.job = null; } }
+    // and once that run is over, back where it sits for the next run: it stayed drawn where the
+    // marks put it last time, with its green rings gone (they belong to that run)
+    if (ui.lastJob && ui.lastJob !== st.job) { const p = ui.pkgs[ui.lastJob]; if (p && p !== 'loading' && p.placed) delete ui.pkgs[ui.lastJob]; }
+    ui.lastJob = st.job || null;
     if (st.job !== ui.trail.job) ui.trail = { job: st.job, pts: [] }; // a new job, or none: start again
     if (st.job && Number.isFinite(st.pos.x)) {
       const last = ui.trail.pts[ui.trail.pts.length - 1];
@@ -116,7 +120,9 @@ async function refresh() {
 }
 // the queue: queued and running jobs, and with "Remove completed job from queue" off, completed
 // ones too (Start runs one again). The server already leaves out the ones it removed.
-const visibleQueue = () => (S ? S.jobs.filter((j) => j.status === 'queued' || j.status === 'running' || (j.status === 'done' && !S.config.removeDone)) : []);
+// (stopped jobs too, so a job stopped or cancelled stays to run again or Remove; they were left
+// out, and a stopped job looked deleted)
+const visibleQueue = () => (S ? S.jobs.filter((j) => !(j.status === 'done' && S.config.removeDone)) : []);
 const cfg = () => S.config;
 const running = () => S && (S.status.state === 'running' || S.status.state === 'paused');
 
@@ -317,8 +323,9 @@ function bedSvg(pkg, opts = {}) {
   if (opts.big && pkg && pkg !== 'loading' && pkg.anchor) {
     body += '<circle cx="' + pkg.anchor.x + '" cy="' + pkg.anchor.y + '" r="' + r * 0.6 + '" fill="var(--bed)" stroke="var(--ok-dot)" stroke-width="' + r / 4 + '"/>';
   }
-  // print and cut: where the camera found the registration marks (green rings)
-  if (opts.head && Array.isArray(S.status.marks)) {
+  // print and cut: where the camera found the registration marks (green rings), each as it's
+  // found; only on the running job's bed (opts.marks), not on another job picked meanwhile
+  if (opts.head && opts.marks && Array.isArray(S.status.marks)) {
     for (const m of S.status.marks) body += '<circle cx="' + m[0] + '" cy="' + m[1] + '" r="' + r * 0.7 + '" fill="none" stroke="var(--ok-dot)" vector-effect="non-scaling-stroke" style="stroke-width:2px"/><circle cx="' + m[0] + '" cy="' + m[1] + '" r="' + r * 0.12 + '" fill="var(--ok-dot)"/>';
   }
   // what's been run of this job: along its own paths while the head can be followed on them,
@@ -631,6 +638,7 @@ function queueView() {
       (j.from ? '<span class="lbl" title="Sent from Pathline Prepare on ' + esc(j.from) + ' through Pathline Monitor">From ' + esc(j.from) + ' via Pathline Monitor</span>' : '') + '</span></button>' + tick +
       (j.status === 'running' ? '<span class="pill accent" style="position:absolute;top:16px;right:16px;box-shadow:var(--shadow-1)">Running</span>'
         : j.status === 'done' ? '<span class="pill ok" style="position:absolute;top:16px;right:16px;box-shadow:var(--shadow-1)">Done' + (j.runs > 1 ? ' ×' + j.runs : '') + '</span>'
+        : j.status === 'stopped' ? '<span class="pill warn" style="position:absolute;top:16px;right:16px;box-shadow:var(--shadow-1)">Stopped</span>'
         : '<div class="ord"><button class="ib" data-a="up" data-v="' + j.id + '" aria-label="Move up"' + (i === 0 ? ' disabled' : '') + '>' + ic(ICON.chevUp, 18) + '</button><button class="ib" data-a="down" data-v="' + j.id + '" aria-label="Move down"' + (i === q.length - 1 ? ' disabled' : '') + '>' + ic(ICON.chevDown, 18) + '</button></div>') +
       '</div>';
   }).join('');
@@ -679,7 +687,7 @@ function queueView() {
     (shownPkg && shownPkg !== 'loading' ? '<div style="display:flex;flex-direction:column;gap:6px">' + procRows(shownPkg, !runJob && job && job.status === 'queued' ? job.id : null) + '</div>' : '') + warn +
     '</div>' +
     '<div class="qbed"><div class="viewport" style="position:relative;flex:1;min-height:0;border:1px solid var(--line);border-radius:10px;overflow:hidden">' +
-    '<div style="position:absolute;inset:50px 8px 8px">' + bedSvg(shownPkg, { big: true, head: true }) + '</div>' +
+    '<div style="position:absolute;inset:50px 8px 8px">' + bedSvg(shownPkg, { big: true, head: true, marks: !!(shown && shown.id === st.job) }) + '</div>' +
     headReadout(st, isRun) + bedTools() + '</div>' +
     (shown && shownPkg && shownPkg !== 'loading' && shownPkg.anchor ? '<span class="lbl" style="display:flex;align-items:center;gap:8px"><span style="width:10px;height:10px;border-radius:50%;border:2px solid var(--ok-dot);background:var(--bed);flex:none"></span>Anchored at X ' + shownPkg.anchor.x.toFixed(1) + ', Y ' + shownPkg.anchor.y.toFixed(1) + ' mm</span>' : '') +
     zLine() +
@@ -1477,10 +1485,10 @@ const H = {
       ui.multi = false; ui.picked = [];
       return;
     }
-    // a completed job kept in the queue: queue it again first
+    // a completed or stopped job kept in the queue: queue it again first
     const sel = S.jobs.find((j) => j.id === ui.sel);
     // (keeping Anchor to toolhead if it was switched on for this run)
-    if (sel && sel.status === 'done') { await call('POST', LOCAL('/jobs/' + encodeURIComponent(sel.id) + '/requeue'), { keepAnchor: true }); await refresh(); }
+    if (sel && (sel.status === 'done' || sel.status === 'stopped')) { await call('POST', LOCAL('/jobs/' + encodeURIComponent(sel.id) + '/requeue'), { keepAnchor: true }); await refresh(); }
     // Start runs the next queued job: put the selected one first
     const ids = visibleQueue().filter((j) => j.status === 'queued').map((j) => j.id);
     if (ui.sel && ids[0] !== ui.sel) await call('POST', API('/jobs/order'), { ids: [ui.sel].concat(ids.filter((i) => i !== ui.sel)) });

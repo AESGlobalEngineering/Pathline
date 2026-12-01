@@ -480,6 +480,8 @@ class Vision {
         if (r) this.log('mark ' + s.mark + ': found by hand, ' + Math.hypot(r.found[0] - pred[0], r.found[1] - pred[1]).toFixed(2) + ' mm from where it was expected; the camera was put ' + Math.hypot(r.found[0] - at[0], r.found[1] - at[1]).toFixed(2) + ' mm from it');
       }
       E.push(s.at); D.push(r.found);
+      // (the screen rings each mark as it's found, not all of them only once the last is read)
+      if (typeof opts.onFound === 'function') { try { opts.onFound(D.map((q) => q.slice())); } catch (e) { /* only the screen */ } }
       if (part) { partDark = !r.hit.plateBrighter; frames.push({ i: D.length - 1, mark: s.mark, ...r.frame }); }
       // (printed dots only: a hole's size is the cut's, not the camera's height)
       if (kind === 'dot' && !r.hit.light && r.dotMm && s.d) sizes.push(r.dotMm / s.d);

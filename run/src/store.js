@@ -28,6 +28,14 @@ class Store {
       if (j.status !== 'queued') { j.anchor = null; j.anchorAtStart = this.anchorDefault(j.id); } else if (j.anchorAtStart === undefined) j.anchorAtStart = this.anchorDefault(j.id);
     }
     this.seq = this.jobs.concat(this.history).reduce((n, j) => Math.max(n, Number(String(j.id).replace(/\D/g, '')) || 0), 0);
+    // Stopped jobs now show in the queue (Run's screen left them out, so a job stopped or
+    // cancelled looked deleted; 23 of them sat out of sight from weeks back). The ones stopped
+    // before that change go to History only, once.
+    const flag = path.join(dir, 'queue-stopped-shown');
+    if (!fs.existsSync(flag)) {
+      for (const j of this.jobs) if (j.status === 'stopped') j.hidden = true;
+      try { this.flush(); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { /* next start */ }
+    }
   }
 
   // Anchor to toolhead as a job starts out: on for print and cut (put the head over its top-left
@@ -169,9 +177,13 @@ class Store {
     return this.add(pkg, [], 'history');
   }
 
+  // Finished jobs kept in the queue: the last KEEP_DONE of those out of sight, and of those shown,
+  // counted apart (the hidden ones counted against the shown, so each new run pushed out a job
+  // still on the screen). A stopped job stays until Remove or Start: it didn't do its work.
   prune() {
-    const done = this.jobs.filter((j) => j.status === 'done' || j.status === 'stopped');
-    for (const j of done.slice(0, Math.max(0, done.length - KEEP_DONE))) this.jobs.splice(this.jobs.indexOf(j), 1);
+    const cap = (list) => { for (const j of list.slice(0, Math.max(0, list.length - KEEP_DONE))) this.jobs.splice(this.jobs.indexOf(j), 1); };
+    cap(this.jobs.filter((j) => (j.status === 'done' || j.status === 'stopped') && j.hidden));
+    cap(this.jobs.filter((j) => j.status === 'done' && !j.hidden));
   }
 
   // Old jobs' folders (the package and its files, up to 7 MB a job) were never deleted: 69 on

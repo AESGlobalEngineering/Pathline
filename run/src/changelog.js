@@ -5,6 +5,14 @@
 
 module.exports = [
   {
+    version: '0.7.27', date: '1 Dec 2026',
+    fixed: [
+      'A job that is stopped or cancelled stays in the queue, marked Stopped: Start runs it again, Remove takes it out. Stopped jobs were left off the queue, so a job stopped while waiting for a registration mark looked deleted and had to be sent again. Jobs completed with "Remove completed job from queue" on no longer push jobs still on the screen out of the queue.',
+      'Print and cut: the green rings show each registration mark as the camera finds it, on the running job only. After the run the job is drawn where it sits for its next run, not where the marks put it last time.',
+      'The head drawn on the bed follows the laser more closely: from where the head starts to the first part, standing still when the laser does (pause, Stop), and each travel a little later, as the Trotec moves. Over the last 24 jobs run here it is 12 % closer on average (2.0 mm, was 2.3), 13 mm to 5 mm in a job\'s first 2 seconds.'
+    ]
+  },
+  {
     version: '0.7.26', date: '30 Nov 2026',
     fixed: [
       'Part edges on a bare plate: the first corner is found on a black background too, and reliably on white. The plate\'s corner was judged against the whole picture\'s range of brightness, and the lamp\'s glare on the steel next to black card made a 30-on-10 corner count for nothing; brightness is now judged as a ratio.',

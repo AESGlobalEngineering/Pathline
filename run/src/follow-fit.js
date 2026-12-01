@@ -10,8 +10,8 @@
 //     k·(rx − sent), per kind of reply. k is chosen where three reports in a row on a straight cut
 //     at a steady speed line up best, so it needs no "truth" (the replies scattered ±80 ms)
 //  2. a constant c added to that (how far behind the drawing runs), by the replay error
-//  3. the route's timing: travel (a, j, v) and cuts (arc, corner, acc), by coordinate search
-//     within sensible limits, from the values in use
+//  3. the route's timing: travel (a, j, v, and h, the wait before each) and cuts (arc, corner,
+//     acc), by coordinate search within sensible limits, from the values in use
 // A result is used only when it beats what's in use by at least 3 % on the same runs.
 'use strict';
 
@@ -19,8 +19,9 @@ const fs = require('fs');
 const path = require('path');
 const F = require('../ui/follow');
 
+// (travel h: the wait before each travel, ui/follow.js TROTEC)
 const LIMITS = {
-  travel: { a: [200, 5000], j: [2000, 200000], v: [300, 2000] },
+  travel: { a: [200, 5000], j: [2000, 200000], v: [300, 2000], h: [0.005, 0.2] },
   cut: { arc: [50, 5000], corner: [1, 100], acc: [100, 5000] }
 };
 const KINDS = ['ok', 'full'];
@@ -45,6 +46,11 @@ function loadRuns(dataDir, opts = {}) {
     const busy = (run.timeline || []).filter((t) => t[4] === 'busy' && t[1] != null).length;
     // (60 reports: the 87 s calibration of fast cuts had ~170)
     if (busy < (opts.minReports || 60)) continue;
+    // (nor a run stopped before the head went anywhere: J0118, J0121 and J0122, stopped within 5 s
+    // with 130–180 reports at one place, were never placed on the route, and once the travel to
+    // the first part was drawn they were "found" on it and went into the fit 74–350 mm off)
+    const b = run.timeline.filter((t) => t[4] === 'busy' && t[1] != null);
+    if (!b.some((t) => Math.hypot(t[1] - b[0][1], t[2] - b[0][2]) > 5)) continue;
     try { pkg = JSON.parse(fs.readFileSync(path.join(dataDir, 'jobs', run.id, 'package.json'), 'utf8')); } catch (e) { continue; }
     // something the route follows: cut paths, or engraving (drawn along its lines as sent)
     if (!(pkg.toolpath || []).some((s) => (Array.isArray(s.p) && s.p.length > 1) || s.type === 'engrave')) continue;
@@ -212,8 +218,10 @@ function replay(run, pkg, M, stamp, opts = {}) {
       if (ri > seen && r[4] === 'busy' && clock - r[0] < 33) {
         // the drawing as it was at the report's own time, up to a frame (33 ms) before this one:
         // compared a frame late, a drawing running a little behind looked closer (up to 16 mm at
-        // the engraving speed), and the fit preferred a slower route and a later stamp
-        const d = going ? { ...d0, ...F.routeAt(follow.route, Math.max(0, follow.shown.t - ((clock - r[0]) / 1000) * (follow.rate || 1))) } : d0;
+        // the engraving speed), and the fit preferred a slower route and a later stamp. (Not with
+        // the head drawn standing still; and the route starts before 0 with the travel to the
+        // first part)
+        const d = going && !follow.still ? { ...d0, ...F.routeAt(follow.route, Math.max(follow.route.segs[0].t0, follow.shown.t - ((clock - r[0]) / 1000) * (follow.rate || 1))) } : d0;
         const e = Math.hypot(d.p[0] - r[1], d.p[1] - r[2]);
         // opts.detail: what the drawing was on (cut, row, travel …) with each error
         errs.push(opts.detail ? { e, dx: d.p[0] - r[1], dy: d.p[1] - r[2], kind: follow.route.segs[d.k].kind, speed: (pkg.processes || []).find((q) => q.index === ((pkg.toolpath || [])[follow.route.segs[d.k].step] || {}).process) } : e);
@@ -319,6 +327,12 @@ function fit(dataDir, current = {}, opts = {}) {
   if (ks) {
     stamp = { ...(stamp0 || {}) };
     for (const [kind, s] of Object.entries(ks)) { stamp[kind] = { k: s.k, c: 0 }; log('follow fit: ' + kind + ' replies read ' + Math.round(s.k * 100) + ' % of the way from asking to the reply: scatter ' + s.spread + ' ms, was ' + s.was + ' ms (' + s.n + ' straight-cut triples)'); }
+    // a kind of reply with too few triples of its own: timed as the best measured one, not at the
+    // reply (k 1 was the worst of all: 211 ms of scatter against 127 at 0.3, every run to 30 Nov).
+    // Left at the reply, 3 in 10 positions ran up to 0.14 s late in the self-test's runs, and the
+    // route's timing was then fitted to make up for them
+    const most = Object.entries(ks).sort((x, y) => y[1].n - x[1].n)[0];
+    stamp.all = { k: most[1].k, c: 0 };
     // the constant: by the replay
     let bestC = { c: 0, s: score(evaluate(prof0, stamp, 0)) };
     for (const c of [-150, -100, -50, 50, 100]) {
@@ -332,6 +346,7 @@ function fit(dataDir, current = {}, opts = {}) {
   // 3: the route's timing, a parameter at a time, ×/÷ steps getting finer
   let prof = JSON.parse(JSON.stringify(prof0));
   let cur = score(evaluate(prof, stamp, 0));
+  const inUse = cur;
   for (const step of opts.steps || [1.6, 1.25, 1.1]) {
     let moved = true, rounds = 0;
     while (moved && rounds++ < 3) {
@@ -352,9 +367,11 @@ function fit(dataDir, current = {}, opts = {}) {
   }
   const afterErrs = evaluate(prof, stamp, 0);
   const after = summary(afterErrs);
-  // better by 3 % and by 0.2 mm (in median + half the 9-in-10 error): below that it's noise
-  const better = score(afterErrs) < 0.97 * score(base) && score(base) - score(afterErrs) >= 0.2;
-  log('follow fit: ' + (better ? 'using' : 'not using (not clearly better)') + ' travel a ' + prof.travel.a + ' j ' + prof.travel.j + ' v ' + prof.travel.v + ', cut arc ' + prof.cut.arc + ' corner ' + prof.cut.corner + ' acc ' + prof.cut.acc + ': ' + after.median + ' mm (9 in 10 within ' + after.p90 + ' mm), was ' + before.median + ' and ' + before.p90 + ' mm');
+  // better by 3 % and by 0.2 mm (in median + half the 9-in-10 error): below that it's noise. Both
+  // with the stamp just fitted: what the stamp alone wins isn't the route's (with the stamp moved
+  // from c 50 to 0 a route already right "won" 0.16 → 0 mm, and was taken)
+  const better = score(afterErrs) < 0.97 * inUse && inUse - score(afterErrs) >= 0.2;
+  log('follow fit: ' + (better ? 'using' : 'not using (not clearly better)') + ' travel a ' + prof.travel.a + ' j ' + prof.travel.j + ' v ' + prof.travel.v + ' h ' + prof.travel.h + ', cut arc ' + prof.cut.arc + ' corner ' + prof.cut.corner + ' acc ' + prof.cut.acc + ': ' + after.median + ' mm (9 in 10 within ' + after.p90 + ' mm), was ' + before.median + ' and ' + before.p90 + ' mm');
   // the stamp stands on its own measure (the straight-cut scatter, no truth needed); the route's
   // timing only when it beats what's in use
   return { use: better, stampUse: !!ks, stamp, travel: prof.travel, cut: prof.cut, before, after, runs: jobs.map((j) => j.run.id), at: new Date().toISOString() };

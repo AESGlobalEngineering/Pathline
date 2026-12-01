@@ -592,7 +592,9 @@ class Machine {
       }
       this.execute(job, null, async (ctl, status) => {
         const t0 = Date.now();
-        const r = await this.vision.readMarks(pkg, ctl, status, { anchored: !!job.anchor, job: job.id });
+        // each mark ringed on the bed view as it's found (this run's only)
+        const onFound = (d) => { if (this.run && this.run.job === job && !ctl.aborted) this.st.marks = d; };
+        const r = await this.vision.readMarks(pkg, ctl, status, { anchored: !!job.anchor, job: job.id, onFound });
         // how long the marks took, a mark: the estimate learns it (cfg.trotec.markSec). Not when
         // one was found by hand (the wait is the operator's)
         const nMarks = (r.found || []).length;

@@ -104,7 +104,7 @@ function start(opts = {}) {
   try { const c = store.cleanup(); if (c.removed) log('storage: ' + c.removed + ' old job folder' + (c.removed === 1 ? '' : 's') + ' removed (' + (c.bytes / 1048576).toFixed(1) + ' MB)'); } catch (e) { log('storage: ' + e.message); }
   // jobs queued before the Trotec timed its own travel: its estimate for them too
   if (cfg.configured && cfg.controller === 'trotec') {
-    for (const j of store.jobs.filter((x) => x.status === 'queued' || x.status === 'done')) {
+    for (const j of store.jobs.filter((x) => !x.hidden && x.status !== 'running')) {
       try { const p = controller('trotec').compile(plan.build(store.runPkg(j.id)), cfg); if (p.estimated) j.seconds = Math.round(p.seconds); } catch (e) { /* keeps Pathline's */ }
     }
   }

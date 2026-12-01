@@ -20,7 +20,11 @@
   // time right, not how it's split). The head drawn is then 2.1 mm from the reported head
   // (median; 7.7 mm for 9 in 10), was 2.7 and 10.6 mm. On runs left out of the fit: 2.3 and
   // 8.0 mm, was 3.2 and 11.2 mm. Each finished job refits it (follow-fit.js): the server sends
-  // what it learnt as motion.follow.
+  // what it learnt as motion.follow. With the travel's wait (h), the travel to the first part, the
+  // head drawn standing when it stands, and reports on cuts taken FIX_GAIN of the way (1 Dec, the
+  // 24 runs of 23 Nov–1 Dec, every report): 2.04 mm from the reported head on average, 9 in 10
+  // within 3.50 mm (was 2.33 and 3.93); on the 8 runs left out while choosing them 2.13 and 3.69
+  // (was 2.61 and 4.45).
   // Engraving (row): each line is swept at the engraving speed v, and costs c + cv·v − sh/v s more,
   // plus nk s per mm the line (with its overscan) is narrower than nw mm, plus the step to the next
   // line, kp·p / (1 + p/ps) s for a pitch of p mm (in proportion for fine pitches, levelling off for
@@ -31,13 +35,25 @@
   // was 3.8 ms off (up to 8). How it changes with the speed is from the calibration bars at
   // 100–600 mm/s. The estimate times lines the same way (compile.js ENGRAVE: keep the two alike).
   // The head speeds up and slows down over dr mm at each end of the line, and turns in what's left.
-  const TROTEC = { travel: { a: 2000, j: 50000, v: 1000 }, cut: { arc: 500, corner: 5, acc: 300 }, row: { c: 0.0782, cv: 2.295e-5, sh: 3.43, nk: 0.000288, nw: 50, kp: 0.261, ps: 0.15, dr: 20 } };
+  // Each travel also starts h s late: the head stands at the end of the cut (the beam off) before it
+  // goes. Without it the drawing left each part early: on the 24 runs of 20–30 Nov (every report,
+  // 26 800 of them) the drawn head was 8.1 mm from the reported head on the travel (mean), 6.6 mm
+  // with 0.06 s, worse again with 0.1 s (7.1) or with the wait put at the end of the travel
+  const TROTEC = { travel: { a: 2000, j: 50000, v: 1000, h: 0.06 }, cut: { arc: 500, corner: 5, acc: 300 }, row: { c: 0.0782, cv: 2.295e-5, sh: 3.43, nk: 0.000288, nw: 50, kp: 0.261, ps: 0.15, dr: 20 } };
   // Of places on the route that fit a report about equally well, the one nearest where the drawing
   // has the head by then wins, by this many mm per second of the job between them. Engraving lines
   // 0.024 mm apart are closer than the laser's position steps (0.01 mm), so the report alone can't
   // tell which line, nor which way the head was going along it: the nearest line, taken before,
   // sent the drawing back across the island half the time
   const PLACE_TIME = 1;
+  // A report on a cut moves the drawing only this part of the way from where it had the head by
+  // then: each report's time is ±40 ms (the replies scatter), and taken whole that scatter went
+  // straight into the drawing. Measured on the 24 runs of 20–30 Nov: on cuts the drawn head 1.63 mm
+  // from the reported head (mean), 1.54 at 0.7, 1.53 at 0.5 (but further off on the runs left out
+  // of choosing it: 2.17 mm overall, 2.14 at 0.7). Not on engraving and travel (rows 4.49 →
+  // 4.64 mm): there the route's own timing is less sure than the report. A report more than
+  // FIX_FAR s from the drawing is taken whole
+  const FIX_GAIN = 0.7, FIX_FAR = 0.3;
 
   // rest-to-rest time over d mm at speed v, acceleration a, jerk j (as src/ctrl/trotec/motion.js)
   function moveTime(d, v, a, j) {
@@ -88,14 +104,27 @@
     if (!motion) return { v: Number(t.travelSpeed) || 500, a: 5000, j: 1e6, maxSpeed };
     if (!motion.cut) return { ...motion, maxSpeed };
     const f = motion.follow || TROTEC;
-    return { ...motion, ...(f.travel || TROTEC.travel), cut: f.cut || TROTEC.cut, row: { ...TROTEC.row, ...(f.row || {}) }, maxSpeed };
+    // (a travel fitted before h was: with the wait as measured)
+    return { ...motion, h: TROTEC.travel.h, ...(f.travel || TROTEC.travel), cut: f.cut || TROTEC.cut, row: { ...TROTEC.row, ...(f.row || {}) }, maxSpeed };
   }
 
-  function routeOf(pkg, M) {
+  // The job's route: [{ a, b, t0, dt, kind, step }], from route time 0 at the first part's start.
+  // from: where the head was when the job started (its first report); the travel from there to the
+  // first part goes before time 0. Without it the first reports, on the way there, were put on the
+  // first part where it passed within 4 mm, up to 0.8 s on: the head was drawn 30–65 mm ahead for
+  // the job's first second (the 705 AB and X36 jobs, 23–24 Nov)
+  function routeOf(pkg, M, from) {
     const segs = [];
     let t = 0, cur = null;
     const add = (a, b, dt, kind, step) => { segs.push({ a, b, t0: t, dt: Math.max(dt, 1e-3), kind, step }); t += Math.max(dt, 1e-3); };
-    const go = (p, step) => { if (cur && Math.hypot(p[0] - cur[0], p[1] - cur[1]) > 0.01) add(cur, p, moveTime(Math.hypot(p[0] - cur[0], p[1] - cur[1]), M.v, M.a, M.j), 'travel', step); cur = p; };
+    // a travel: the wait at the end of the cut (M.h, TROTEC above), then the move
+    const go = (p, step) => {
+      if (cur && Math.hypot(p[0] - cur[0], p[1] - cur[1]) > 0.01) {
+        if (M.h > 0) add(cur, cur, M.h, 'travel', step);
+        add(cur, p, moveTime(Math.hypot(p[0] - cur[0], p[1] - cur[1]), M.v, M.a, M.j), 'travel', step);
+      }
+      cur = p;
+    };
     (pkg.toolpath || []).forEach((s, i) => {
       let pts = null, kind = 'cut';
       // engraving as Pathline Run sends it (pkg.rows from the server: the lines, their overscan
@@ -189,6 +218,13 @@
       }
       cur = pts[pts.length - 1];
     });
+    // (even with the head already on the first part: J0137's waited on its first line, 10 mm in,
+    // and went back to the line's start first. With no travel when the head was within 1 mm of the
+    // part's first second, J0137 was drawn 3.6 mm from its reports on average, 1.6 with it)
+    if (from && segs.length && segs[0].kind !== 'wait') {
+      const p0 = segs[0].a, d = Math.hypot(p0[0] - from[0], p0[1] - from[1]);
+      if (d > 0.5) { const dt = moveTime(d, M.v, M.a, M.j); segs.unshift({ a: from, b: p0, t0: -dt, dt, kind: 'travel', step: segs[0].step }); }
+    }
     return { segs, end: t };
   }
 
@@ -216,8 +252,9 @@
     return [t0, t1];
   }
 
-  // A new follower: job, route, where the head was last placed (k, t, at), shown: where it's drawn
-  const follower = () => ({ job: null, route: null, k: 0, t: 0, at: 0, miss: 0, doneK: -1, rate: 1, found: false, shown: { t: null, at: 0 }, pace: {}, fix: null });
+  // A new follower: job, route, where the head was last placed (k, t, at; the report's own place fk,
+  // ft), still: standing, shown: where it's drawn
+  const follower = () => ({ job: null, route: null, k: 0, t: 0, at: 0, fk: null, ft: null, still: false, miss: 0, doneK: -1, rate: 1, found: false, shown: { t: null, at: 0 }, pace: {}, fix: null });
 
   // A part's shape, for telling parts alike: its cut segments and their length
   function shapeOf(R, step) {
@@ -258,11 +295,18 @@
     // the screen polls the server: together over a second at times). The same position again (no
     // newer one from the controller) is no news: taking it as now made the head snap back
     const now = now0 - Math.max(0, Number(st.posAge) || 0);
-    if (follow.job !== st.job) Object.assign(follow, follower(), { job: st.job, route: routeOf(pkg, M), at: now, last: null });
+    const P = [st.pos.x, st.pos.y];
+    // (the route from where the head is, while no part is done: the travel to the first part)
+    if (follow.job !== st.job) Object.assign(follow, follower(), { job: st.job, route: routeOf(pkg, M, !(Number(st.marker) > 0) ? P : null), at: now, last: null });
     const R = follow.route;
     if (!R.segs.length) return;
-    const P = [st.pos.x, st.pos.y];
-    if (follow.last && follow.last.x === P[0] && follow.last.y === P[1] && Math.abs(follow.last.at - now) < 400) return;
+    const same = follow.last && follow.last.x === P[0] && follow.last.y === P[1];
+    if (same && Math.abs(follow.last.at - now) < 400) return;
+    // the same place in a newer report: the head stood still (paused or stopped while the laser
+    // still said busy, or held up), and is drawn there until it moves (draw). Drawn on at the
+    // route's pace it ran up to 1 s (28 mm) on, and stayed there: J0117 was stopped with the head
+    // drawn 28 mm from it for its last 100 reports (10 mm from the reports on average, 1.9 now)
+    follow.still = !!same;
     follow.last = { x: P[0], y: P[1], at: now };
     // The first time (the screen opened mid-job), or lost for a few reports: anywhere on the route
     // the controller's progress allows (the head waiting where the last run ended can also be where
@@ -277,17 +321,21 @@
     let tol = Math.max(5, 0.1 * R.end);
     const part = Number.isFinite(st.marker) ? partSpan(R, st.marker) : null;
     if (part) { a = part[0]; b = part[1]; tol = 3; }
-    const from = wide ? 0 : follow.k;
-    const reach = wide ? b + tol : follow.t + 3 + (2 * (now - follow.at)) / 1000;
+    // (from the last report's own place on the route, fk and ft: the drawing's, k and t, may be
+    // a little behind it, FIX_GAIN)
+    const fk = follow.fk == null ? follow.k : follow.fk, ft = follow.ft == null ? follow.t : follow.ft;
+    const from = wide ? 0 : fk;
+    const reach = wide ? b + tol : ft + 3 + (2 * (now - follow.at)) / 1000;
     // where the drawing has the head by the report's time (PLACE_TIME)
     const tPred = follow.t + ((now - follow.at) / 1000) * (follow.rate || 1);
     let best = null;
     for (let k = from; k < R.segs.length && R.segs[k].t0 <= reach; k++) {
       const g = R.segs[k], dx = g.b[0] - g.a[0], dy = g.b[1] - g.a[1], L2 = dx * dx + dy * dy;
       let u = L2 ? ((P[0] - g.a[0]) * dx + (P[1] - g.a[1]) * dy) / L2 : 0;
-      u = Math.max(!wide && k === follow.k ? Math.min(1, (follow.t - g.t0) / g.dt) : 0, Math.min(1, u));
+      u = Math.max(!wide && k === fk ? Math.min(1, (ft - g.t0) / g.dt) : 0, Math.min(1, u));
       const d = Math.hypot(g.a[0] + dx * u - P[0], g.a[1] + dy * u - P[1]), t = g.t0 + u * g.dt;
-      const off = Math.max(0, a - t, t - b);
+      // (the travel to the first part, before route time 0, counts as at the start)
+      const off = Math.max(0, a - Math.max(0, t), t - b);
       if (wide && off > tol) continue;
       // (searching wide, of the places that fit, the one nearest where the head should be: a
       // second of the job away counts as a mm off. At 0.01 mm a second, the first report, on the
@@ -308,7 +356,13 @@
     // took 1.0 s, while J0113's slots, with 1 mm round ends, took the route's own time)
     if (best) {
       const rate = M.learnPace === false ? 1 : partPace(follow, R, best, now);
-      Object.assign(follow, { k: best.k, t: best.t, at: now, miss: 0, found: true, rate });
+      // on a cut, the drawing goes FIX_GAIN of the way from where it had the head to the report
+      let t = best.t, k = best.k;
+      if (!wide && follow.found && !follow.still && R.segs[best.k].kind === 'cut' && Math.abs(best.t - tPred) < FIX_FAR) {
+        t = tPred + FIX_GAIN * (best.t - tPred);
+        k = routeAt(R, t).k;
+      }
+      Object.assign(follow, { k, t, fk: best.k, ft: best.t, at: now, miss: 0, found: true, rate });
     }
     else follow.miss++;
   }
@@ -318,15 +372,16 @@
   // it back; a big difference (more than 2 s of the job behind, 5 s ahead) is jumped to.
   // Only a correction is eased (a new report moving the prediction): the gap it opens closes over
   // ~0.2 s while the head moves on. Easing towards the prediction itself kept the drawing ~0.2 s
-  // (6–8 mm) behind the head the whole job (J0043, 9 Nov).
+  // (6–8 mm) behind the head the whole job (J0043, 9 Nov). With the head standing still (place:
+  // the same place in a newer report) it's drawn there, back to it if the drawing had gone on.
   function draw(follow, running, now) {
     // (at most 2 s of the job on, whatever the pace. A learnt pace carries on into the travel and
     // the next part, usually of the same shape: held to the end of this part's cut only, the head
     // was drawn further off)
-    const ahead = running ? Math.min(2, ((now - follow.at) / 1000) * (follow.rate || 1)) : 0;
+    const ahead = running && !follow.still ? Math.min(2, ((now - follow.at) / 1000) * (follow.rate || 1)) : 0;
     const target = Math.min(follow.route.end, follow.t + ahead);
     const sh = follow.shown;
-    if (sh.t === null || target < sh.t - 2 || target > sh.t + 5) { sh.t = target; sh.gap = 0; }
+    if (sh.t === null || target < sh.t - 2 || target > sh.t + 5 || (follow.still && target < sh.t)) { sh.t = target; sh.gap = 0; }
     else {
       // a new report: carry on from where the drawing would be by now (no jump), then close the
       // gap. (Measured from where it was drawn last frame, the frame's own move counted as a gap

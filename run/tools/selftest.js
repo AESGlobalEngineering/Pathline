@@ -372,6 +372,19 @@ console.log('Anchor to toolhead');
   const st2 = new Store(tmp);
   ok(st2.get(n.id).anchorAtStart === false && st2.get(a.id).anchorAtStart === true, 'restarting the app keeps the defaults');
   fs.rmSync(tmp, { recursive: true, force: true });
+  // a stopped (cancelled) job stays in the queue, out of the cap on finished jobs; completed jobs
+  // with "Remove completed" on are the ones that go, and they don't push out jobs on the screen
+  const tq = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-queue-'));
+  const sq = new Store(tq);
+  const stopped = sq.add(noMarks, [], 'pathline');
+  sq.finish(stopped, 'Stopped', new Date().toISOString(), true, 'Stop pressed on this screen, waiting for registration mark 1 to be found by hand');
+  for (let i = 0; i < 35; i++) sq.finish(sq.add(noMarks, [], 'pathline'), 'Completed', new Date().toISOString(), i % 2 === 0);
+  const kept = sq.get(stopped.id);
+  ok(kept && kept.status === 'stopped' && !kept.hidden, 'a stopped job stays in the queue, shown, after 35 more runs', JSON.stringify(kept));
+  ok(sq.jobs.filter((j) => j.hidden).length === 18 && sq.jobs.filter((j) => j.status === 'done' && !j.hidden).length === 17, 'completed jobs: those removed and those shown kept apart', sq.jobs.length + ' jobs');
+  const sq2 = new Store(tq);
+  ok(!sq2.get(stopped.id).hidden && sq2.get(stopped.id).status === 'stopped', 'and after restarting the app');
+  fs.rmSync(tq, { recursive: true, force: true });
 }
 
 console.log('Network address commands (not run)');
