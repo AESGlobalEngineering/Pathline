@@ -107,6 +107,7 @@ function processSummary(p, isLaser) {
     const parts = [p.proc, p.power + ' %', p.speed + ' mm/s', (p.proc === 'Cut' ? p.f + ' Hz' : p.f + ' DPI'), p.passes + '×' + (p.passes > 1 && Number(p.dwell) > 0 ? ' (' + p.dwell + ' s dwell between)' : '')];
     if (p.proc === 'Engrave') { const s = CC.engraveScan(p); parts.push({ down: 'top down', up: 'bottom up', fastest: 'fastest direction' }[s.dir] + (s.uni ? ', one way' : ', both ways')); }
     if (p.proc === 'Cut' && p.dash) parts.push('links ' + p.dl + '/' + p.gl + ' mm');
+    if (p.proc === 'Cut' && p.startClear !== undefined && p.startClear !== null && p.startClear !== '') parts.push('start/stop ' + p.startClear + ' mm from corners');
     if (p.air) parts.push('air ' + p.air);
     return parts.join(' · ');
   }
@@ -147,7 +148,6 @@ function jobSheet(job, machine, material, est) {
   }
   const co = CC.cutOrderOf(job);
   line('Cut order: ' + { process: 'by process (list order)', speed: 'fastest', ordered: 'ordered (marks, engraving, cutting)' }[co.order] + ' · inside shapes ' + { part: 'first, part by part', all: 'all first', off: 'not prioritised' }[co.inside]);
-  if (isLaser) { const g = Number.isFinite(Number(job.startClear)) && job.startClear !== null && job.startClear !== undefined ? Number(job.startClear) : CC.START_CLEAR; line('Start/stop: ' + g + ' mm from corners' + (g === 0 ? ' (may start on a corner)' : '')); }
   if ((Number(job.repeat) || 1) > 1) line('Repeat:    the whole job ' + est.repeats + ' times (all of it once, then again)');
   if (!isLaser) line('Beds:      ' + est.beds);
   line('');

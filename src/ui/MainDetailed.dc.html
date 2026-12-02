@@ -180,8 +180,8 @@
   <!-- ===== Toolbar ===== -->
   <div role="toolbar" aria-label="Tools" class="subbar">
     <div class="grp" style="gap: 6px; position: relative">
-      <button class="tb" onClick="{{importFiles}}" title="Import DXF, PDF, SVG or PLT (Ctrl+I)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons.import}}"></path></svg>Import</button>
-      <button class="tb v-bd" onClick="{{toggleFill}}" aria-haspopup="dialog" aria-expanded="{{fillOpen}}" style="--v-bd: {{fillBd}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons.nest}}"></path></svg>{{fill.button}}</button>
+      <button class="tb" data-tour="import" onClick="{{importFiles}}" title="Import DXF, PDF, SVG or PLT (Ctrl+I)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons.import}}"></path></svg>Import</button>
+      <button class="tb v-bd" data-tour="nest" onClick="{{toggleFill}}" aria-haspopup="dialog" aria-expanded="{{fillOpen}}" style="--v-bd: {{fillBd}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons.nest}}"></path></svg>{{fill.button}}</button>
       <sc-if value="{{fillOpen}}" hint-placeholder-val="{{false}}">
         <div role="dialog" aria-label="Nest and fill" class="pop popover" style="left: 0; width: 340px">
           <span class="h-sec">{{fill.title}}</span>
@@ -261,7 +261,7 @@
           </div>
         </div>
       </sc-if>
-      <button class="tb v-bd" onClick="{{toggleSheet}}" aria-haspopup="dialog" aria-expanded="{{sheetOpen}}" style="--v-bd: {{sheetBd}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons.sheet}}"></path></svg>Sheet<span class="tag" style="background: {{sheetPillBg}}; color: {{sheetPillFg}}">{{sheetPill}}</span></button>
+      <button class="tb v-bd" data-tour="sheet" onClick="{{toggleSheet}}" aria-haspopup="dialog" aria-expanded="{{sheetOpen}}" style="--v-bd: {{sheetBd}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons.sheet}}"></path></svg>Sheet<span class="tag" style="background: {{sheetPillBg}}; color: {{sheetPillFg}}">{{sheetPill}}</span></button>
       <sc-if value="{{sheetOpen}}" hint-placeholder-val="{{false}}">
         <div role="dialog" aria-label="Sheet" class="pop popover" style="left: 120px; width: 330px">
           <div style="display: flex; align-items: center; justify-content: space-between">
@@ -298,7 +298,7 @@
     <span style="flex: 1"></span>
     <sc-if value="{{regAvail}}" hint-placeholder-val="{{true}}">
       <div style="position: relative">
-        <button class="tb v-bd" onClick="{{toggleReg}}" aria-haspopup="menu" aria-expanded="{{regOpen}}" style="--v-bd: {{regBd}}; box-shadow: {{regSh}}">
+        <button class="tb v-bd" data-tour="reg" onClick="{{toggleReg}}" aria-haspopup="menu" aria-expanded="{{regOpen}}" style="--v-bd: {{regBd}}; box-shadow: {{regSh}}">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: {{regIc}}"><path d="{{icons.reg}}"></path></svg>
           <span>Registration marks:</span><span style="font-weight: 600">{{regLabel}}</span>
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: var(--text-3)"><path d="{{icons.chev}}"></path></svg>
@@ -700,7 +700,7 @@
       <span style="font-weight: 600; font-size: 14px">{{est}}</span>
       <span class="lbl">{{jobSummary}}</span>
     </div>
-    <div style="display: flex; flex-wrap: wrap; gap: 6px">
+    <div data-tour="checks" style="display: flex; flex-wrap: wrap; gap: 6px">
       <sc-for list="{{checks}}" as="k" hint-placeholder-count="3">
         <span class="pill check {{k.cls}}" onClick="{{k.click}}" title="{{k.tip}}" style="background: {{k.bg}}; color: {{k.fg}}; cursor: {{k.cur}}">
           <svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px"><path d="{{k.icon}}"></path></svg>{{k.l}}
@@ -708,7 +708,7 @@
       </sc-for>
     </div>
     <span style="flex: 1"></span>
-    <button class="btn-primary lg" onClick="{{sendJob}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons.send}}"></path></svg>Send to machine</button>
+    <button class="btn-primary lg" data-tour="send" onClick="{{sendJob}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{icons.send}}"></path></svg>Send to machine</button>
   </footer>
 </div>
 </x-dc>
@@ -750,6 +750,7 @@ class Component extends DCLogic {
       .then(([job, machines, materials, recent, hist, settings, none, tabsInfo]) => {
         // no machines set up yet: lay the job out on the stand-in bed
         this.setState({ ready: true, job, machines: machines.length ? machines : [none], materials, recent, hist, settings, tabsInfo });
+        this.followMaterial();
         // the first start: connect to the workshop's Pathline Monitor and add its machines (asked once)
         setTimeout(() => LRC.workshop.firstStart().then((added) => {
           if (!added.length) { if (!machines.length) LRC.toast('No machines yet. Add one under Setup → Machines.', { ms: 6000 }); return; }
@@ -769,7 +770,7 @@ class Component extends DCLogic {
     // settings read from a controller in the background (bed, speeds, features, name)
     window.api.machines.onUpdated((m) => this.setState((s) => ({ machines: s.machines.map((x) => (x.id === m.id ? m : x)) })));
     // material settings pulled from a machine
-    window.api.materials.onUpdated((list) => this.setState({ materials: list }));
+    window.api.materials.onUpdated((list) => { this.setState({ materials: list }); this.followMaterial(); });
     this.onDragOver = (e) => { e.preventDefault(); };
     this.onDrop = (e) => {
       e.preventDefault();
@@ -889,10 +890,37 @@ class Component extends DCLogic {
     this._tabMem[id] = { sel: this.state.sel, procSel: this.state.procSel, view: this.canvas && this.canvas.state ? this.canvas.state.view : null };
   }
   // show the job now in front (after switching, opening, new or closing a tab)
+  // The job's material was changed in the library: its processes follow (settings changed for
+  // this job only stay as they are)
+  // Help → Walkthrough: each part of the Job page in turn
+  walkthrough() {
+    this.closeMenus();
+    LRC.tour([
+      { at: '.jtabs', title: 'Jobs', text: 'One tab per job. + opens a new one.' },
+      { at: '[data-tour="import"]', title: 'Import', text: 'DXF, PDF, SVG or PLT.' },
+      { at: '.mach-box', title: 'Machine', text: 'The machine this job is for, and whether it\'s ready.' },
+      { at: '.mat-btn', title: 'Material', text: 'Its settings fill the processes.' },
+      { at: 'aside[aria-label="Job settings"]', title: 'Processes', text: 'Each colour in the drawing runs as a process. Click one to set it.' },
+      { at: 'nav[aria-label="Drawing tools"]', title: 'Tools', text: 'Select, draw, text and measure.' },
+      { at: '.viewport', title: 'Bed', text: 'Drag to move · scroll to zoom · middle mouse to pan.' },
+      { at: '[data-tour="nest"]', title: 'Nest & fill', text: 'Pack parts onto the sheet, or fill it with copies.' },
+      { at: '[data-tour="sheet"]', title: 'Sheet', text: 'The sheet\'s size and place.' },
+      { at: '[data-tour="reg"]', title: 'Registration marks', text: 'Print and cut: printed dots or part edges.' },
+      { at: '[data-tour="checks"]', title: 'Checks', text: 'Anything that stops the job shows here.' },
+      { at: 'nav[aria-label="Sections"] a[href="SimulationDetailed.dc.html"]', title: 'Simulation', text: 'Watch the job run: order, time and heat.' },
+      { at: '[data-tour="send"]', title: 'Send', text: 'To the machine\'s queue, or as a job file.' }
+    ]);
+  }
+  followMaterial() {
+    const job = this.state.job, m = this.machine(), mat = this.material();
+    const next = CC.refreshFromMaterial(job, mat, m);
+    if (next !== job) { this.commit(next, { record: true }); LRC.toast(mat.name + ' settings updated'); }
+  }
   async showJob(job, fresh) {
     const [tabsInfo, hist] = await Promise.all([window.api.job.tabs(), window.api.job.history()]);
     const mem = (!fresh && this._tabMem && this._tabMem[tabsInfo.active]) || {};
     const has = new Set(job.entities.map((e) => e.id));
+    setTimeout(() => this.followMaterial(), 0);
     this.setState({ job, tabsInfo, hist, sel: (mem.sel || []).filter((id) => has.has(id)), edit: {}, draft: {}, procSel: Math.min(mem.procSel || 0, Math.max(0, job.processes.length - 1)), picker: false });
     setTimeout(() => {
       if (!this.canvas) return;
@@ -1144,7 +1172,7 @@ class Component extends DCLogic {
   // Part edges: a corner dragged on the bed goes to the nearest box corner
   moveEdgeCorner(slot, x, y) {
     const job = this.state.job;
-    const sn = CC.snapEdgeCorner(job, x, y);
+    const sn = CC.snapEdgeCorner(job, x, y, slot);
     if (!sn) return;
     this.commit({ ...job, edgeCorners: { ...(job.edgeCorners || {}), [slot]: { part: sn.part, corner: sn.corner } } }, { record: true });
   }
@@ -1662,7 +1690,7 @@ class Component extends DCLogic {
 
     // ---- header: machine + device status
     const TYPE = { laser: { type: 'LASER', tbg: 'var(--badge-laser)' }, plotter: { type: 'PLOTTER', tbg: 'var(--badge-plotter)' } };
-    const subOf = (x) => [x.ctrl, x.placeholder ? 'Not set up' : x.sim ? 'Simulated' : x.conn === 'Ethernet' ? (x.ip || 'No IP') : null].filter(Boolean).join(' · ');
+    const subOf = (x) => [x.ctrl, x.placeholder ? 'Not set up' : x.sim ? 'Simulated' : x.conn === 'Ethernet' ? (x.host || x.ip || 'Connecting…') : null].filter(Boolean).join(' · ');
     const mach = { ...TYPE[m], name: machine.name, sub: subOf(machine), toolsLabel: '' };
     const machines = S.machines.map((x) => ({ ...TYPE[x.type], name: x.name, sub: subOf(x), on: x.id === machine.id, bg: x.id === machine.id ? accentSoft : 'transparent', pick: R(() => this.pickMachine(x.id)) }));
     const online = S.dev && S.dev.mid === machine.id;
@@ -1792,6 +1820,8 @@ class Component extends DCLogic {
         nums: isLaser
           ? [isCut ? { isNum: true, l: 'Frequency', v: String(sc.f), u: 'Hz', set: num('f') } : { isSel: true, l: 'DPI', el: dpiSelect(sc.f, (v) => this.setEdit('f', v)) }, { isNum: true, l: 'Passes', v: String(sc.passes), u: '×', set: num('passes') }]
             .concat(Number(sc.passes) > 1 ? [{ isNum: true, l: 'Dwell between passes', v: String(sc.dwell || 0), u: 's', set: num('dwell') }] : [])
+            // how far from a corner a closed cut starts and finishes (0: may start on the corner)
+            .concat(isCut ? [{ isNum: true, l: 'Start/stop gap', v: String(CC.startClearOf(job, sc)), u: 'mm', set: num('startClear') }] : [])
           : [{ isSel: true, l: 'Processing mode', el: React.createElement('select', { className: 'dd', value: CC.isPunch(sc, machine) ? 'punch' : 'cut', 'aria-label': 'Processing mode', onChange: (e) => this.setEdit('mode', e.target.value === 'punch' ? 'punch' : 'cut') },
               CC.punchHead(sc, machine) ? null : React.createElement('option', { value: 'cut' }, 'Cut'), React.createElement('option', { value: 'punch' }, 'Punch')) }]
             .concat(CC.isPunch(sc, machine) ? [
@@ -2037,6 +2067,7 @@ class Component extends DCLogic {
         ['Test grid…', null, null, null, 'MaterialsDetailed.dc.html']
       ]],
       ['Help', [
+        ['Walkthrough', null, null, () => this.walkthrough()],
         ['Keyboard shortcuts', 'Ctrl+/', null, () => this.showShortcuts()], '-',
         ['Check for updates…', null, null, () => LRC.support.checkUpdates(true)],
         ['What\'s new', null, null, () => LRC.support.whatsNew()],
@@ -2203,7 +2234,7 @@ class Component extends DCLogic {
       reach: isLaser ? CC.camReach(machine) : null, reachOn: isLaser && !!job.regMode && job.regMode !== 'off',
       corners: isLaser && (regKind === 'corner' || regKind === 'edge') ? CC.regMarks(job, machine) : null,
       onCornerMove: isLaser && regKind === 'edge' && job.regMode && job.regMode !== 'off' ? (slot, x, y) => this.moveEdgeCorner(slot, x, y) : null,
-      cornerSnap: (x, y) => CC.snapEdgeCorner(job, x, y),
+      cornerSnap: (x, y, slot) => CC.snapEdgeCorner(job, x, y, slot),
       canvasRef: (c) => { this.canvas = c; },
       onSelect: (sel) => this.setState({ sel }),
       onCommit: (j, opts, sel) => { this.commit(j, opts, sel); if (S.tool !== 'select' && S.tool !== 'measure') this.setState({ tool: 'select' }); },
@@ -2377,19 +2408,13 @@ class Component extends DCLogic {
         { key: 'order', label: 'Cut order', type: 'seg', value: co.order, options: [{ value: 'process', label: 'By process' }, { value: 'speed', label: 'Fastest' }, { value: 'ordered', label: 'Ordered' }] },
         { key: 'inside', label: 'Cut inside shapes first', type: 'seg', value: co.inside, options: [{ value: 'part', label: 'Per part' }, { value: 'all', label: 'All insides first' }, { value: 'off', label: 'Off' }] },
         // the whole job, once and then again (not each process's own passes)
-        { key: 'repeat', label: 'Run the whole job', value: String(j.repeat || 1), unit: '×', type: 'number' },
-        // how far from a corner a closed cut starts and finishes (0: may start on the corner)
-        { key: 'startClear', label: 'Start/stop gap from corners', value: String(Number.isFinite(Number(j.startClear)) && j.startClear !== null && j.startClear !== undefined ? Number(j.startClear) : CC.START_CLEAR), unit: 'mm', type: 'number' }
+        { key: 'repeat', label: 'Run the whole job', value: String(j.repeat || 1), unit: '×', type: 'number' }
       ],
       buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }]
     });
     if (!r) return;
     const repeat = Math.max(1, Math.min(50, Math.round(r.values.repeat || 1)));
-    const gap = Number(r.values.startClear);
-    const startClear = Number.isFinite(gap) ? Math.max(0, Math.min(20, Math.round(gap * 100) / 100)) : CC.START_CLEAR;
-    const next = { ...j, name: r.values.name || j.name, notes: r.values.notes, cutOrder: { order: r.values.order, inside: r.values.inside }, repeat, startClear };
-    // new jobs start with the gap last chosen
-    window.api.settings.set({ startClear }).catch(() => {});
+    const next = { ...j, name: r.values.name || j.name, notes: r.values.notes, cutOrder: { order: r.values.order, inside: r.values.inside }, repeat };
     delete next.optimise;
     this.commit(next, { record: true });
   }

@@ -169,6 +169,22 @@ async function main() {
     ok(ex.buildPackage(eng, laser, null, CC.estimate(eng, laser, { timeline: true })).processes.filter((p) => p.proc === 'Engrave').every((p) => p.speed === laser.info.speed), 'an engraving set faster than the machine is sent at the machine’s speed');
   }
 
+  console.log('Start/stop gap per cut process');
+  {
+    ok(CC.startClearOf({}, {}) === CC.START_CLEAR && CC.startClearOf({ startClear: 2 }, {}) === 2 && CC.startClearOf({ startClear: 2 }, { startClear: 0 }) === 0 && CC.startClearOf({}, { startClear: '' }) === CC.START_CLEAR, 'a cut process\'s own start/stop gap wins; older jobs keep theirs; else the default');
+    ok(/start\/stop 1\.5 mm from corners/.test(ex.processSummary({ proc: 'Cut', power: 90, speed: 20, f: 5000, passes: 1, startClear: 1.5 }, true)), 'the job sheet gives each cut its start/stop gap');
+    // the material library edited: the job's processes follow it
+    const mach = { id: 'mm', type: 'laser', info: {} };
+    const pre = [{ name: 'Cut', proc: 'Cut', power: 90, speed: 20, f: 5000, passes: 1, aci: [1] }];
+    const mat = { id: 'mat', m: ['laser'], presets: { laser: pre } };
+    const job = { processes: [{ ...pre[0], src: 'preset' }] };
+    ok(CC.refreshFromMaterial(job, mat, mach) === job, 'a job already matching its material is left alone');
+    const edited = { ...mat, presets: { laser: [{ ...pre[0], speed: 25 }] } };
+    ok(CC.refreshFromMaterial(job, edited, mach).processes[0].speed === 25, 'a change in the material library reaches the job');
+    const own = { processes: [{ ...pre[0], speed: 12, src: 'job' }] };
+    ok(CC.refreshFromMaterial(own, edited, mach) === own, 'settings changed for this job only are kept');
+  }
+
   console.log('Estimator');
   {
     // a straight 100 mm line at 10 mm/s with huge acceleration ≈ 10 s
@@ -522,10 +538,16 @@ async function main() {
       const M = CC.TROTEC_RASTER;
       ok(near(CC.rasterPitch(M, 500), 0.048, 1e-9) && near(CC.rasterPitch(null, 500), 0.0508, 1e-9), 'Trotec lines are 0.048 mm apart at 500 DPI (its 6 µm steps), not 0.0508');
       const box10 = CC.rasterModelTime(M, { x0: 0, y0: 0, x1: 10, y1: 10 }, 500, 500, false);
-      ok(box10.lines === 208 && near(box10.t, 208 * (0.955 * 30 / 500 + 0.077 + 4.58e-5 * 500) + 0.32, 1e-9), 'Trotec island: box width + 2 × 10 mm per line, 0.077 s + 4.58e-5·v turnaround, 0.32 s per island (' + box10.t.toFixed(1) + ' s for 10 × 10 mm at 500 mm/s)');
+      // Pathline Run 0.7.19's model: sweep at the set speed plus a turn that depends on speed, width and pitch
+      const turn10 = Math.max(0.01, 0.0782 + 2.295e-5 * 500 - 3.43 / 500) + 0.000288 * (50 - 30) + (0.261 * 0.048) / (1 + 0.048 / 0.15);
+      ok(box10.lines === 208 && near(box10.t, 208 * (30 / 500 + turn10) - 0.31, 1e-9), 'Trotec island as Pathline Run times it: box width + 2 × 10 mm per line at the set speed, its turn by speed, width and pitch (' + box10.t.toFixed(1) + ' s for 10 × 10 mm at 500 mm/s)');
+      const inked = CC.rasterModelTime(M, { x0: 0, y0: 0, x1: 10, y1: 100 }, 500, 500, false, 2000, 20000, 208);
+      ok(inked.lines === 208 && inked.t < CC.rasterModelTime(M, { x0: 0, y0: 0, x1: 10, y1: 100 }, 500, 500, false).t / 5, 'only lines with artwork on them are timed (a 100 mm tall island with 10 mm of artwork: ' + inked.t.toFixed(1) + ' s)');
+      const learnt = CC.rasterModelOf({ ctrl: 'Trotec', info: { timeScale: { engrave: 1.1 } } });
+      ok(near(CC.rasterModelTime(learnt, { x0: 0, y0: 0, x1: 10, y1: 10 }, 500, 500, false).t, box10.t * 1.1, 1e-9) && CC.rasterModelOf({ ctrl: 'Ruida', info: {} }) === null, 'a Trotec\'s learnt engraving scale (from Pathline Run) is applied; other controllers have no model');
       const tro = (acc) => { const m = { ...laser, ctrl: 'Trotec', info: { ...laser.info, acc } }; return CC.estimate(engr, m, { timeline: true }).timeline.find((o) => o.kind === 'op' && o.mode === 'raster'); };
       const t352 = tro(352), t5000 = tro(5000);
-      ok(near(t352.dur, t5000.dur, 1e-9) && near(t352.dur, CC.rasterModelTime(M, { x0: 20, y0: 20, x1: 35, y1: 35 }, 500, 400, false).t, 0.01), 'a Trotec\'s engraving time doesn\'t come from its travel acc (' + t352.dur.toFixed(1) + ' s at 352 and 5000 mm/s²)');
+      ok(near(t352.dur, t5000.dur, 1e-9) && near(t352.dur, CC.rasterModelTime(M, { x0: 20, y0: 20, x1: 35, y1: 35 }, 500, 400, false).t, t352.dur * 0.02), 'a Trotec\'s engraving time doesn\'t come from its travel acc (' + t352.dur.toFixed(1) + ' s at 352 and 5000 mm/s²)');
       // a Trotec cuts as measured (Pathline Run's cut model): 2000 mm/s², radii as arcs, corners by angle
       const P = CC.TROTEC_CUT;
       const circ = CC.shapes.ellipse(50, 50, 10, 10);
@@ -732,7 +754,15 @@ async function main() {
     const mm = CC.regMarks(moved, cam).find((m) => m.slot === 'tr');
     ok(mm && near(mm.x, 140, 0.01) && near(mm.y, 170, 0.01) && mm.toward.join() === '1,-1' && mm.part === 'p01', 'a moved corner is read where it was put, looking the right way');
     ok(CC.regMarks({ ...edges, edgeCorners: { tr: { part: 'gone', corner: 'tr' } } }, cam).find((m) => m.slot === 'tr').id === 'p03-tr', 'a corner moved onto a part that has gone goes back to its own corner');
-    ok(CC.checkJob({ ...edges, edgeCorners: { tr: { part: 'p00', corner: 'tl' } } }, cam).some((c) => c.block && /same corner/.test(c.l)), 'two corners on the same spot can\'t be sent');
+    // never two corners on one spot: a corner moved onto another's spot is dropped, and dragging skips spots in use
+    const clash = CC.regMarks({ ...edges, edgeCorners: { tr: { part: 'p00', corner: 'tl' } } }, cam);
+    ok(new Set(clash.map((m) => m.x + ',' + m.y)).size === 4 && !CC.checkJob({ ...edges, edgeCorners: { tr: { part: 'p00', corner: 'tl' } } }, cam).some((c) => /same corner/.test(c.l)), 'a corner moved onto a spot another corner reads is dropped: still four different corners, nothing blocked');
+    const off = CC.snapEdgeCorner(edges, 61, 51, 'tr');
+    ok(off && !(near(off.x, 60, 0.01) && near(off.y, 50, 0.01)), 'dragging a corner onto the top left corner snaps to the nearest free corner instead (' + (off && off.part + ' ' + off.corner) + ')');
+    // after the parts move (a re-nest), a corner moved earlier that now sits on another's default spot doesn't block
+    const shifted = { ...edges, edgeCorners: { tr: { part: 'p01', corner: 'tl' } }, entities: grid.filter((e) => !/^[ps]0[0]$/.test(e.id)) };
+    const sm = CC.regMarks(shifted, cam);
+    ok(sm.length === 4 && new Set(sm.map((m) => m.x.toFixed(2) + ',' + m.y.toFixed(2))).size === 4 && !CC.checkJob(shifted, cam).some((c) => c.block), 'after parts move, the four corners still read four different spots (' + sm.map((m) => m.slot + ' ' + m.id).join(', ') + ')');
     // the box in the Registration marks colour: read, not cut
     const box = { id: 'box', aci: 5, paths: [{ p: CC.shapes.rect(40, 30, 360, 400, 8), c: true }] };
     const marked = { ...edges, processes: [base.processes[0], { ...CC.regProcess(), aci: [5] }], entities: grid.concat(box) };

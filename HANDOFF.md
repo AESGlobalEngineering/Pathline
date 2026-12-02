@@ -15,6 +15,14 @@ Latest round (28 Oct, final):
 - **Dark mode bed is grey** (`--bed`, `--sheet`, `--bed-grid*` in theme.css). **ACI 7 shows as white in dark mode** (black in light), as in CAD, and so do the marks drawn on the bed (registration marks, engrave hatching, arrows, start points): see the `--aci7*` and `--ink` tokens, and `LRC.aci.hex/fg/stroke` in app.js. Exports (DXF/SVG/PDF) still use real black.
 - **Sample machines and materials from earlier builds are removed on first start** (main.js, tracked by `settings.samplesRemoved`). This is by exact id (trotec, flatbed, laser2, acr-print-3 … brass-1); anything the operator created stays.
 
+Version 1.6.25 (2 Dec) with Run 0.7.26:
+- **Start/stop gap per cut process**: `proc.startClear`, shown with Frequency/Passes for laser Cut processes; `CC.startClearOf(job, proc)` = the process's, else the job's (older jobs), else START_CLEAR. Gone from Job settings; the job sheet gives it in each cut's summary.
+- **Material library → jobs**: `CC.refreshFromMaterial(job, mat, machine)`; the Job page runs it on load, on materials:updated and on switching tabs (`followMaterial`). A job with no job-only overrides takes the material's list; otherwise preset processes are updated by name and overrides kept.
+- **Mouse chords**: JobCanvas onMove: during a middle (or right) pan, a left press selects (Shift adds); during any left drag, the middle button held pans by movementX/Y.
+- **Computer name**: Run's GET /info has `host` (os.hostname()); Prepare's sync stores it as `machine.host` and shows it in the machine box / setup list where there's no IP.
+- **Engraving estimate**: `TROTEC_RASTER` is Run 0.7.19's ENGRAVE model (v 2): inked lines only (rows × step / Run pitch), turn by speed/width/pitch, step lead, and `info.timeScale.engrave` (Run's learnt factor). Run 0.7.26 sends `raster` (its ENGRAVE, overscan) and `timeScale` in GET /machine. On a test job Prepare is within 0.4 % of Run (was ~33 % long). One-way scanning still adds the return per line (Run's fit was both ways).
+- **Help → Walkthrough**: `LRC.tour(steps)` (spotlight + card, Back/Next/Close, arrows/Esc); targets tagged with `data-tour` on the Job page.
+
 Version 1.6.22 (20 Nov):
 - **Speed limit**: `CC.MAX_PROCESS_SPEED` 200 mm/s for cuts and plotting; engraving is limited by the machine's travel speed (`CC.speedLimitOf(p, machine)`). The estimator, `packageProcess` (clamps), the sliders and inputs (Job and Materials), the starter presets (`capSpeeds`) and a check warning for used processes set faster all use it.
 - **Scale buttons** (Objects tab, beside Rotation): `LRC.ops.scaleBy(job, ids, k)` scales about the selection's top left and remembers `size0` per object; `revertScale` / `revertFactor` go back to it.

@@ -581,12 +581,22 @@
   // Its `acc` from GET /machine is for travel only; a line's turnaround and
   // overscan don't come from it. A machine may send its own (info.raster).
   // null: lines timed from acc (lineTime), each line over its own artwork.
-  const TROTEC_RASTER = { grid: 0.006, over: 10, sweep: 0.955, turn: 0.077, turnPerV: 4.58e-5, island: 0.32, src: 'Trotec Q500, measured by Pathline Run 0.7.13' };
+  // Since Pathline Run 0.7.19 (v: 2, the model Run times jobs by and draws the
+  // head with; 65 steps of 8 jobs, 3.3 % rms a step): only lines with
+  // artwork on them are engraved; each sweeps the island's box plus the
+  // overscan at the set speed, then turns in max(0.01, turn0 + turnPerV·v −
+  // short/v) + narrow·max(0, wide − w) + pitchK·p/(1 + p/pitchS) s; the step
+  // as a whole is `step` s off that (at least half). A machine sends its own
+  // (GET /machine raster, with timeScale.engrave learnt from its jobs).
+  const TROTEC_RASTER = { v: 2, grid: 0.006, over: 10, turn0: 0.0782, turnPerV: 2.295e-5, short: 3.43, narrow: 0.000288, wide: 50, pitchK: 0.261, pitchS: 0.15, step: -0.31, src: 'Trotec Q500, Pathline Run 0.7.19' };
   function rasterModelOf(machine) {
     const info = (machine && machine.info) || {};
     const own = info.raster;
-    if (own && typeof own === 'object' && Number(own.turn) >= 0 && Number(own.over) >= 0) return { ...TROTEC_RASTER, ...own };
-    return machine && /trotec/i.test(machine.ctrl || info.ctrl || '') ? TROTEC_RASTER : null;
+    const ts = Number(info.timeScale && info.timeScale.engrave);
+    const scale = ts >= 0.6 && ts <= 1.6 ? ts : 1;
+    if (own && typeof own === 'object' && Number(own.over) >= 0 && Number(own.v) !== 2 && Number(own.turn) >= 0) return { grid: 0.006, sweep: 1, island: 0, turnPerV: 0, ...own, v: 1 };
+    if (own && typeof own === 'object' && Number(own.v) === 2) return { ...TROTEC_RASTER, ...own, scale };
+    return machine && /trotec/i.test(machine.ctrl || info.ctrl || '') ? { ...TROTEC_RASTER, scale } : null;
   }
   // line spacing a model really engraves at, mm
   const rasterPitch = (model, dpi) => {
@@ -594,10 +604,21 @@
     return model && model.grid > 0 ? Math.max(model.grid, Math.floor(p / model.grid + 1e-9) * model.grid) : p;
   };
   // seconds to engrave the art box `b` as one island with a measured model
-  function rasterModelTime(model, b, dpi, speed, uni, vTravel, acc) {
+  // inked: lines with artwork at the model's spacing (all lines in the box when not given)
+  function rasterModelTime(model, b, dpi, speed, uni, vTravel, acc, inked) {
     const p = rasterPitch(model, dpi);
-    const lines = Math.max(1, Math.round((b.y1 - b.y0) / p));
+    const lines = Math.max(1, inked > 0 ? Math.round(inked) : Math.round((b.y1 - b.y0) / p));
     const W = b.x1 - b.x0 + 2 * model.over;
+    if (model.v === 2) {
+      const E = model;
+      const turn = Math.max(0.01, E.turn0 + E.turnPerV * speed - E.short / speed) + E.narrow * Math.max(0, E.wide - W) + (E.pitchK * p) / (1 + p / E.pitchS);
+      const perLine = W / speed + turn;
+      const k = Number(E.scale) > 0 ? Number(E.scale) : 1;
+      let t = k * Math.max(0.5 * lines * perLine, lines * perLine + E.step);
+      // one way (Run's fit was on both-ways jobs): the return across the sweep on every line
+      if (uni) t += lines * travelTime(W, Math.max(speed, vTravel || speed), acc);
+      return { t, lines, p };
+    }
     let t = lines * ((model.sweep * W) / speed + model.turn + model.turnPerV * speed) + model.island;
     // one way hasn't been measured: the return stroke across the sweep, as before
     if (uni) t += lines * travelTime(W, Math.max(speed, vTravel || speed), acc);
@@ -646,7 +667,7 @@
       if (model) {
         // the whole art box, every line, at the controller's real spacing
         const art = boxOf(list);
-        const m = rasterModelTime(model, art, dpi, speed, uni, vTravel, acc);
+        const m = rasterModelTime(model, art, dpi, speed, uni, vTravel, acc, rows.length * step / rasterPitch(model, dpi));
         dur = m.t;
         on *= step / m.p;
       }
@@ -725,7 +746,7 @@
         rows.push([y, first, x1]);
       }
       // a measured controller sweeps the whole shared box on every line
-      if (model) { const m = rasterModelTime(model, art, dpi, speed, uni, vTravel, acc); dur = m.t; on *= step / m.p; }
+      if (model) { const m = rasterModelTime(model, art, dpi, speed, uni, vTravel, acc, rows.length * step / rasterPitch(model, dpi)); dur = m.t; on *= step / m.p; }
       if (!rows.length || dur >= apart) { list.forEach((r) => out.push(r)); continue; }
       const b = EMPTY_BOX();
       rows.forEach(([y, a, c]) => { growBox(b, a, y); growBox(b, c, y); });
@@ -1255,7 +1276,9 @@
   // own (job.startClear, Job settings → Start/stop gap), down to 0, which also
   // allows starting right on a corner
   const START_CLEAR = 0.1;
-  const startClearOf = (job) => { const v = Number(job && job.startClear); return Number.isFinite(v) && v >= 0 ? v : START_CLEAR; };
+  // a cut process's own gap (its settings), else the job's (older jobs), else the default
+  const gapOf = (o) => { const v = o && o.startClear; return v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : null; };
+  const startClearOf = (job, proc) => { const p = gapOf(proc); if (p !== null) return p; const j = gapOf(job); return j !== null ? j : START_CLEAR; };
   function startPoints(p, clear) {
     clear = clear == null ? START_CLEAR : clear;
     const n = p.length, out = [];
@@ -1848,7 +1871,7 @@
         }));
         ordered = orderPaths(items, {
           nest: isLaser ? proc.proc === 'Cut' : /Knife/.test(proc.tool || ''),
-          inside: cut.inside, order: 'speed', start: at, cost: opts.routeCost || routeCost, budget: opts.quick ? 0 : opts.routeBudget || 150, startClear: startClearOf(job)
+          inside: cut.inside, order: 'speed', start: at, cost: opts.routeCost || routeCost, budget: opts.quick ? 0 : opts.routeBudget || 150, startClear: startClearOf(job, proc)
         });
         cache.set(key, ordered);
       }
@@ -2392,28 +2415,46 @@
   // The four corners read, by slot (tl, tr, bl, br): by default the outer
   // corner of the box at that corner of the sheet; job.edgeCorners[slot] =
   // { part, corner } moves a slot to another box's corner (while that box is
-  // still there). { count, corners: { slot: { e, box, r, corner } } }
+  // still there). No two slots read the same spot: a moved corner that lands
+  // where another already reads is dropped (after parts are moved or nested),
+  // and a default goes to the next box out whose corner is free.
+  // { count, corners: { slot: { e, box, r, corner } } }
+  const spotOf = (p, c) => boxCorner(p.box, c).map((v) => v.toFixed(2)).join(',');
   function partCorners(job) {
     const parts = edgeBoxes(job);
     if (!parts.length) return { count: 0, corners: {} };
     const score = { tl: (b) => -(b.x0 + b.y0), tr: (b) => b.x1 - b.y0, bl: (b) => b.y1 - b.x0, br: (b) => b.x1 + b.y1 };
     const set = job.edgeCorners || {};
-    const corners = {};
+    const corners = {}, taken = new Set();
     for (const k of EDGE_SLOTS) {
       const o = set[k];
-      const moved = o && CORNERS[o.corner] && parts.find((p) => p.e.id === o.part);
-      corners[k] = moved ? { ...moved, corner: o.corner } : { ...parts.reduce((m, p) => (score[k](p.box) > score[k](m.box) ? p : m)), corner: k };
+      const p = o && CORNERS[o.corner] && parts.find((q) => q.e.id === o.part);
+      if (!p || taken.has(spotOf(p, o.corner))) continue;
+      taken.add(spotOf(p, o.corner));
+      corners[k] = { ...p, corner: o.corner };
+    }
+    for (const k of EDGE_SLOTS) {
+      if (corners[k]) continue;
+      let p = null;
+      for (const q of parts.slice().sort((a, b) => score[k](b.box) - score[k](a.box))) if (!taken.has(spotOf(q, k))) { p = q; break; }
+      p = p || parts.reduce((m, q) => (score[k](q.box) > score[k](m.box) ? q : m));
+      taken.add(spotOf(p, k));
+      corners[k] = { ...p, corner: k };
     }
     return { count: parts.length, corners };
   }
-  // The box corner nearest to (x, y), for moving a part-edge corner there:
-  // { part, corner, x, y, toward, r } or null. Parts butted together share
-  // corners: of those, the corner of the part the point is over (nearest its middle).
-  function snapEdgeCorner(job, x, y) {
+  // The box corner nearest to (x, y), for moving a part-edge corner (slot)
+  // there: { part, corner, x, y, toward, r } or null. Spots the other slots
+  // read are skipped. Parts butted together share corners: of those, the
+  // corner of the part the point is over (nearest its middle).
+  function snapEdgeCorner(job, x, y, slot) {
+    const pc = slot ? partCorners(job) : null;
+    const used = new Set(pc ? EDGE_SLOTS.filter((k) => k !== slot && pc.corners[k]).map((k) => spotOf(pc.corners[k], pc.corners[k].corner)) : []);
     let best = null, bd = Infinity;
     for (const p of edgeBoxes(job)) {
       const mid = Math.hypot((p.box.x0 + p.box.x1) / 2 - x, (p.box.y0 + p.box.y1) / 2 - y);
       for (const k of EDGE_SLOTS) {
+        if (used.has(spotOf(p, k))) continue;
         const [cx, cy] = boxCorner(p.box, k);
         const d = Math.round(Math.hypot(cx - x, cy - y) * 1000) / 1000 + mid * 1e-6;
         if (d < bd) { bd = d; best = { part: p.e.id, corner: k, x: cx, y: cy, toward: CORNERS[k].toward.slice(), r: p.r }; }
@@ -2558,6 +2599,30 @@
     const list = (presets || []).filter((p) => !isRegProc(p));
     return reg ? list.concat(reg) : list;
   }
+  // The job's processes brought up to date with its material's presets for
+  // this machine (after the library was edited): processes taken from the
+  // material (src not 'job') get the preset of the same name; a job with no
+  // overrides of its own takes the material's list as it is now. Returns the
+  // same job when nothing changed.
+  function refreshFromMaterial(job, mat, machine) {
+    if (!job || !mat || !machine || !matOnMachine(mat, machine)) return job;
+    const presets = presetsFor(mat, machine).filter((p) => !isRegProc(p));
+    if (!presets.length) return job;
+    const procs = job.processes || [];
+    const own = procs.filter((p) => !isRegProc(p) && p.src === 'job');
+    let next;
+    if (!own.length) next = withPresets(job, presets.map((p) => ({ ...JSON.parse(JSON.stringify(p)), src: 'preset' })));
+    else next = procs.map((p) => {
+      if (isRegProc(p) || p.src === 'job') return p;
+      const pre = presets.find((x) => x.name === p.name);
+      return pre ? { ...JSON.parse(JSON.stringify(pre)), src: 'preset' } : p;
+    });
+    const strip = (l) => JSON.stringify(l.map(({ hidden, ...p }) => ({ ...p, src: p.src === 'job' ? 'job' : 'preset' })));
+    if (strip(next) === strip(procs)) return job;
+    // keep which processes are hidden on the bed
+    const hid = new Set(procs.filter((p) => p.hidden).map((p) => p.name));
+    return { ...job, processes: next.map((p) => (hid.has(p.name) ? { ...p, hidden: true } : p)) };
+  }
   // Registration marks on means the job has a Registration marks process to give colours to
   function ensureRegProcess(job) {
     if (!job || !job.regMode || job.regMode === 'off' || (job.processes || []).some(isRegProc)) return job;
@@ -2665,6 +2730,6 @@
     processOrder, processOfAci, engraveHoles, toolSlot, isPunch, punchHead, punchPoints, punchSpaceOf, PUNCH_SPACE, toolOptions, toolFor, STD_TOOLS, matOnMachine, frameArgs, originOf, toolRank, polyTime, travelTime, rasterSpans, orderPaths,
     estimate, headAt, fmtDuration, fmtLen, fmtArea, checkJob, regMarks, regMarkAci, regKindOf, regCornersOf, marksCutByJob, plateOutline, partCorners, rectShape, edgeBoxes, snapEdgeCorner, edgeSourceOf, EDGE_SLOTS, REG_KINDS, REG_TIPS, camReach, marksOutOfReach, reachShift, regProcess, withPresets, ensureRegProcess, isRegProc, REG_PROC, REG_NEEDED,
     cutOrderOf, CUT_ORDER_DEFAULT, START_CLEAR, commonLines, bedOf, bedCount, defaultPresets, DEFAULTS,
-    rasterIslands, engraveScan, ENGRAVE_DIRS, DPI_STEPS, starterPresets, nestRects, THERMAL, thermalKey, thermalOf, colourOf, absorptionOf, thermalSim, bendLimit, cutModelOf, cutModelTime, fitArcs, TROTEC_CUT, rasterModelOf, rasterPitch, rasterModelTime, TROTEC_RASTER, isBareMetal, markingSprayOf, SPRAY_ABSORB, metalPresets, presetsFor, MAX_PROCESS_SPEED, processSpeedOf, speedLimitOf, capSpeeds
+    rasterIslands, engraveScan, ENGRAVE_DIRS, DPI_STEPS, starterPresets, nestRects, THERMAL, thermalKey, thermalOf, colourOf, absorptionOf, thermalSim, bendLimit, cutModelOf, cutModelTime, fitArcs, TROTEC_CUT, rasterModelOf, rasterPitch, rasterModelTime, TROTEC_RASTER, isBareMetal, markingSprayOf, SPRAY_ABSORB, metalPresets, presetsFor, MAX_PROCESS_SPEED, processSpeedOf, speedLimitOf, capSpeeds, refreshFromMaterial, startClearOf
   };
 });

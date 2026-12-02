@@ -38,6 +38,9 @@ module.exports = [
   },
   {
     version: '0.7.26', date: '30 Nov 2026',
+    added: [
+      'Pathline Prepare 1.6.25 times engraving with this laser\'s own model and what its jobs have shown, and shows this computer\'s name for the machine when it has no IP address.'
+    ],
     fixed: [
       'Part edges on a bare plate: the first corner is found on a black background too, and reliably on white. The plate\'s corner was judged against the whole picture\'s range of brightness, and the lamp\'s glare on the steel next to black card made a 30-on-10 corner count for nothing; brightness is now judged as a ratio.',
       'Part edges: where the first look at a corner is taken again at a longer exposure, the two pictures are compared from where the camera really was (it was read as not having moved, which favoured the lamp\'s reflection). The second picture is taken the other way where the first leaves the corner out of view, or the head can\'t go there.',
