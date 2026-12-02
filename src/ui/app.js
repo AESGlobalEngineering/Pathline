@@ -1343,7 +1343,24 @@
       }
       if (d.kind === 'pan') {
         this.setState({ view: { ...d.v, tx: d.v.tx + e.clientX - d.sx, ty: d.v.ty + e.clientY - d.sy } });
+        // the left button pressed while panning: click to select (Shift adds), as usual
+        const left = !!(e.buttons & 1);
+        if (left && !d.left && (!this.props.tool || this.props.tool === 'select')) {
+          const p = this.props, ent = this.hit(w.x, w.y);
+          let sel = p.sel || [];
+          if (ent) {
+            const ids = ops.expand(p.job, [ent.id]);
+            sel = e.shiftKey ? (sel.includes(ent.id) ? sel.filter((id) => !ids.includes(id)) : sel.concat(ids)) : ids;
+          } else if (!e.shiftKey) sel = [];
+          p.onSelect(sel);
+        }
+        d.left = left;
         return;
+      }
+      // the middle button held while dragging with the left: the view pans as well
+      if ((e.buttons & 4) && d.kind !== 'rclick') {
+        const v = this.state.view;
+        this.setState({ view: { ...v, tx: v.tx + e.movementX, ty: v.ty + e.movementY } });
       }
       if (d.kind === 'move') {
         if (!d.b) d.b = this.selBoxWorld();
@@ -1950,5 +1967,62 @@
     }
   };
 
-  window.LRC = { toast, fail, dialog, sendDialog, confirm, keys, guardNav, clip, ops, textEntity, JobCanvas, entityD, PX_PER_MM, contextMenu, closeMenu, theme, aci, support, dpiSelect, rowDrag, rowDragStyle, workshop };
+  // steps: [{ at: CSS selector, title, text }]; steps whose target isn't on the page are skipped
+  function tour(steps) {
+    const list = steps.filter((st) => { const el = document.querySelector(st.at); if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+    if (!list.length) return;
+    let k = 0;
+    const root = document.createElement('div');
+    root.className = 'lrc-tour';
+    root.style.cssText = 'position:fixed;inset:0;z-index:1000';
+    const hole = document.createElement('div');
+    hole.style.cssText = 'position:fixed;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.55),0 0 0 2px var(--accent);transition:all .2s ease;pointer-events:none';
+    const card = document.createElement('div');
+    card.setAttribute('role', 'dialog');
+    card.style.cssText = 'position:fixed;width:300px;max-width:calc(100vw - 32px);padding:16px;border-radius:12px;background:var(--surface);color:var(--text);box-shadow:var(--shadow-2,0 8px 30px rgba(0,0,0,.3));font:13px var(--font);display:flex;flex-direction:column;gap:10px;transition:top .2s ease,left .2s ease';
+    root.append(hole, card);
+    document.body.appendChild(root);
+    const close = () => { root.remove(); window.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', show); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); go(1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+      e.stopPropagation();
+    };
+    const go = (d) => { if (k + d >= list.length) return close(); k = Math.max(0, k + d); show(); };
+    function show() {
+      const st = list[k], el = document.querySelector(st.at);
+      if (!el) return go(1);
+      const r = el.getBoundingClientRect(), pad = 6;
+      Object.assign(hole.style, { left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + 2 * pad + 'px', height: r.height + 2 * pad + 'px' });
+      card.innerHTML = '';
+      const head = document.createElement('div');
+      head.style.cssText = 'display:flex;justify-content:space-between;align-items:baseline;gap:8px';
+      const h = document.createElement('strong'); h.textContent = st.title; h.style.fontSize = '14px';
+      const n = document.createElement('span'); n.className = 'lbl'; n.textContent = (k + 1) + ' / ' + list.length;
+      head.append(h, n);
+      const p = document.createElement('div'); p.textContent = st.text; p.style.cssText = 'color:var(--text-2);line-height:1.45';
+      const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+      const btn = (label, cls, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = label; b.onclick = fn; return b; };
+      const skip = btn('Close', 'tb', close); skip.style.marginRight = 'auto';
+      row.append(skip);
+      if (k > 0) row.append(btn('Back', 'tb', () => go(-1)));
+      row.append(btn(k === list.length - 1 ? 'Done' : 'Next', 'btn-primary', () => go(1)));
+      card.append(head, p, row);
+      // the card beside the target: below it, else above, else to its side; always on screen
+      const cw = Math.min(300, window.innerWidth - 32), ch = card.offsetHeight || 140, gap = 14;
+      let top = r.bottom + gap, left = r.left;
+      if (top + ch > window.innerHeight - 16) top = r.top - ch - gap;
+      if (top < 16) { top = Math.max(16, r.top); left = r.right + gap; if (left + cw > window.innerWidth - 16) left = r.left - cw - gap; }
+      card.style.top = Math.max(16, Math.min(window.innerHeight - ch - 16, top)) + 'px';
+      card.style.left = Math.max(16, Math.min(window.innerWidth - cw - 16, left)) + 'px';
+      card.querySelector('.btn-primary').focus();
+    }
+    root.addEventListener('pointerdown', (e) => { if (!card.contains(e.target)) e.preventDefault(); });
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', show);
+    show();
+  }
+
+  window.LRC = { toast, tour, fail, dialog, sendDialog, confirm, keys, guardNav, clip, ops, textEntity, JobCanvas, entityD, PX_PER_MM, contextMenu, closeMenu, theme, aci, support, dpiSelect, rowDrag, rowDragStyle, workshop };
 })();

@@ -265,8 +265,13 @@ async function syncMachine(id) {
     syncedAt: new Date().toISOString()
   };
   // the machine's own id (from /info): lets Prepare follow it to a new IP address
-  if (!merged.deviceId) {
-    try { const i = (await device.test(m)).info || {}; if (i.id) merged.deviceId = String(i.id); } catch (e) { /* not this time */ }
+  // and the computer it runs on (shown where there's no IP address, e.g. through Pathline Monitor)
+  if (!merged.deviceId || !merged.host) {
+    try {
+      const i = (await device.test(m)).info || {};
+      if (i.id && !merged.deviceId) merged.deviceId = String(i.id);
+      if (i.host) merged.host = String(i.host).slice(0, 60);
+    } catch (e) { /* not this time */ }
   }
   store.upsert('machines', merged);
   lastSync.set(m.id, Date.now());

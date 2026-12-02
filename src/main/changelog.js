@@ -5,6 +5,19 @@
 
 module.exports = [
   {
+    version: '1.6.25', date: '2 Dec 2026',
+    added: [
+      'Help → Walkthrough: a guided tour of the Job page, one part at a time.',
+      'Start/stop gap is a setting of each cut process (with Frequency and Passes) instead of Job settings, so it can be saved with the material.',
+      'Middle mouse pans while the left button clicks or drags: select an object while panning, or pan while dragging one.'
+    ],
+    fixed: [
+      'Changes made in the material library reach open jobs: their processes follow the material (settings changed for that job only are kept).',
+      'Engraving times on Trotec lasers follow Pathline Run\'s model: only lines with artwork are counted, and each line\'s turn by speed, width and line spacing. Engraving was about a third too long.',
+      'A machine reached without an IP address (through Pathline Monitor) shows the name of the computer it runs on instead of "No IP".'
+    ]
+  },
+  {
     version: '1.6.24', date: '30 Nov 2026',
     added: [],
     fixed: [

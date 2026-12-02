@@ -377,7 +377,9 @@ function start(opts = {}) {
   // who this machine is: GET /info and the network announcement say the same
   const infoView = () => ({
     name: cfg.name, type: config.machineType(cfg), ctrl: CONTROLLERS[cfg.controller].label, model: machine.info.model || cfg.name,
-    protocol: 1, app: 'Pathline Run ' + pkgJson.version
+    protocol: 1, app: 'Pathline Run ' + pkgJson.version,
+    // the computer Run is on: Prepare shows it for a machine it reaches without an IP address
+    host: require('os').hostname()
   });
   // announced on the network (once listening): Prepare finds the machine without an IP address
   let discovery = null;

@@ -5,6 +5,12 @@
 
 module.exports = [
   {
+    version: '0.7.26', date: '2 Dec 2026',
+    added: [
+      'Pathline Prepare 1.6.25 times engraving with this laser\'s own model and what its jobs have shown, and shows this computer\'s name for the machine when it has no IP address.'
+    ]
+  },
+  {
     version: '0.7.25', date: '30 Nov 2026',
     fixed: [
       'Part edges on a bare plate (stainless steel on white acrylic): the first corner is found. The camera chased the lamp\'s reflection in the polished steel, which has a sharp corner of its own and moves with the camera, until it gave up 36 mm inside the plate. It now takes two pictures a few mm apart and only counts a corner that stays in the same place on the bed.',

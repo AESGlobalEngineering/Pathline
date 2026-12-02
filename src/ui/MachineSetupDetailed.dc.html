@@ -660,7 +660,7 @@ class Component extends DCLogic {
       const st = statusOf(x);
       return {
         ...TYPE[x.type], name: x.name,
-        sub: x.sim ? 'Simulated' + (CONTROLLERS.includes(x.ctrl) ? ' · ' + x.ctrl : '') : (x.ctrl ? x.ctrl + ' · ' : '') + (x.conn === 'Ethernet' ? (x.ip || (x.monitorId ? 'via Pathline Monitor' : 'no IP')) : 'save locally'),
+        sub: x.sim ? 'Simulated' + (CONTROLLERS.includes(x.ctrl) ? ' · ' + x.ctrl : '') : (x.ctrl ? x.ctrl + ' · ' : '') + (x.conn === 'Ethernet' ? (x.host || x.ip || (x.monitorId ? 'via Pathline Monitor' : 'Connecting…')) : 'save locally'),
         status: st.status, short: st.short, pcls: st.pcls || '', dot: st.dot, pbg: st.bg, pfg: st.fg, cur: on ? 'page' : 'false',
         bg: on ? accentSoft : '', bd: on ? accent : 'transparent',
         pick: () => this.setState({ mid: x.id, tab: null })

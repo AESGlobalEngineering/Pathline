@@ -157,6 +157,11 @@ function machineView(cfg) {
     // with them (older ones read acc above)
     base.travelAcc = lim.a;
     base.jerk = lim.j;
+    // how this laser engraves (the model the estimate uses, v 2) and what its jobs have shown:
+    // Prepare times engraving the same way (Prepare 1.6.25 on)
+    const t = cfg.trotec || {};
+    base.raster = { v: 2, grid: 0.006, over: t.overscan !== undefined ? t.overscan : 10, ...require('./ctrl/trotec/compile').ENGRAVE };
+    if (cfg.timeScale) base.timeScale = { cut: cfg.timeScale.cut, travel: cfg.timeScale.travel, engrave: cfg.timeScale.engrave };
   }
   // the Trotec's head camera: Pathline offers print and cut (registration marks) when it's on
   const v = cfg.vision || {};
