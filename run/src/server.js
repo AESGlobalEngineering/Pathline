@@ -213,9 +213,10 @@ function start(opts = {}) {
       if (now !== was) learnt({ markSec: now }, 'estimate: a registration mark takes ' + now + ' s (this job ' + info.markSec.toFixed(1) + ' s a mark)').catch(() => {});
     }
     // a test grid cut: the head camera checks it as soon as the machine is free (vision/grid.js)
+    // (not a beam-off timing run's: nothing was cut. J0157's 100 squares were looked at for 5 min)
     if (result === 'Completed' && cfg.vision && cfg.vision.enabled) {
       let grid = null;
-      try { grid = gridOf(job.id); } catch (e) { /* not one */ }
+      try { if (!store.pkg(job.id).beamOff) grid = gridOf(job.id); } catch (e) { /* not one */ }
       if (grid) whenFree(() => checkGrid(job.id).catch((e) => log('test grid: ' + e.message)));
     }
   };

@@ -614,6 +614,19 @@ async function jogTests() {
     else ok(done[0] === 'Completed' && ms.st.state === 'idle', 'a job the laser finishes: done', JSON.stringify({ done, state: ms.st.state }));
   }
 
+  // A job the Trotec never takes (idle throughout, no part, the head still: J0159–J0163 after a
+  // Stop pressed while idle) is stopped, not done
+  {
+    const tl = { send: async () => {}, poll: async () => ({ state: 'idle', pos: { x: 49, y: 25.5, z: 0 } }), abort: async () => {} };
+    const done = [];
+    const ms = new Machine({ ...config.defaults('trotec'), configured: true, trotec: { ...config.defaults('trotec').trotec, pollMs: 20 } }, { jobs: [], flush: () => {}, finish: (j, r) => done.push(r), next: () => null }, () => {});
+    ms.link = tl;
+    Object.assign(ms.st, { link: 'online', pos: { x: 49, y: 25.5, z: 0 } });
+    ms.execute({ id: 'J5', name: 'etch' }, { ctrl: 'trotec', seconds: 1347, segments: [{ kind: 'stream', seconds: 1347, steps: [{ i: 0, marker: 1, seconds: 1347 }] }] });
+    for (let i = 0; i < 100 && ms.run; i++) await new Promise((r) => setTimeout(r, 50));
+    ok(done[0] === 'Stopped' && /didn't run the job/.test(ms.st.message), 'a job the laser never takes (idle, the head still): stopped, not done', JSON.stringify({ done, msg: ms.st.message }));
+  }
+
   // Where a job got to is kept with it as the laser reports it (a power cut: Continue): a step's
   // marker, that part done; a checkpoint, its lines up to there. Saved at once (the queue written);
   // a stopped job keeps it, a finished one doesn't

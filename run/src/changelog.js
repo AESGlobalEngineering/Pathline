@@ -5,6 +5,16 @@
 
 module.exports = [
   {
+    version: '0.7.30', date: '2 Dec 2026',
+    added: [
+      'Trotec: more head positions while a job runs. Once the laser\'s buffer is full, Run sends the job in smaller pieces, so the laser reports where the head is about every 0.4 s instead of 0.6 s. The job takes no longer: a 14-minute cut took 837.7 s this way and 837.9 s before (beam off).'
+    ],
+    fixed: [
+      'Trotec: a job the laser never runs is no longer marked done. Within a minute of Stop being pressed while the laser was idle, the laser ignored the next jobs sent; Run counted each one done 3 seconds in. A job where the laser stays idle and the head never moves now stops with that reason, and can be started again.',
+      'A test grid run with the beam off (a timing test) is no longer checked with the head camera afterwards: nothing was cut, and the check held up the next job for minutes.'
+    ]
+  },
+  {
     version: '0.7.29', date: '1 Dec 2026',
     added: [
       'Continue a stopped job from where the laser got to (Trotec). After a power cut, the laser switched off or unplugged, or Stop, a job the laser had got part way through shows where it stopped ("Stopped after line 340 of 900 in part 3 of 4") and a Continue button: the parts the laser said were done are left out, an engraving picks up within a second of where it stopped, and a cut it was part way along is cut again from its start. It runs where it was anchored, and print and cut reads its marks again first. Start still runs the whole job again.',

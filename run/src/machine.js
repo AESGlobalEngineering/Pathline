@@ -829,6 +829,12 @@ class Machine {
             if (idle >= 2 && Date.now() - idleSince >= 600 && (sawBusy || Date.now() - sentAt > 3000)) break;
           }
           thrownAway();
+          // the Trotec never took the job: idle throughout, no part reported, the head never left.
+          // Five beam-off jobs sent within a minute of a Stop pressed while the laser was idle (2 Dec,
+          // J0159–J0163, J0106's 22 minutes among them) were called done 3 s in, with nothing run
+          if (!ctl.aborted && program.ctrl === 'trotec' && seg.kind === 'stream' && seg.seconds > 5 && !sawBusy && !mark && moved < 2) {
+            throw new Error('The laser didn\'t run the job: it stayed idle and the head never moved. Start it again in a minute; if it happens again, switch the laser off and on.');
+          }
           // RDD6584: a bed that should take a while ended with the head never having left: the
           // controller didn't run it (J0014 was kept as Completed after 13 s, and home was then
           // learnt wherever the head stood)

@@ -60,8 +60,9 @@ const BASE = {
   // progress markers inside steps (compile.js): on, as J0076's engraving took 287.9 s with and
   // without its 292 (beam off, 1 Dec), and Continue after a stop picks up within a second of
   // engraving, not from the step's start. packetFull, the data per packet while the laser's buffer
-  // is full (bytes; 0: MAX_DATA as always, link.js): still being tried
-  stream: { checkpoints: true, packetFull: 0 },
+  // is full (bytes; 0: MAX_DATA, link.js): 64, as J0132's cut took 837.7 s with it and 837.9 s
+  // without, with 2025 head positions not 1490 (one every 405 ms, not 625; beam off, 2 Dec)
+  stream: { checkpoints: true, packetFull: 64 },
   type: 'laser',                 // 'laser' or 'plotter' (Trotec: always laser; Ruida: from the model)
   ruida: { model: 'RDC6442G', magic: 0x88, origin: 'tr' },
   // plotters only
