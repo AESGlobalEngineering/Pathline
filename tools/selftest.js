@@ -169,6 +169,18 @@ async function main() {
     ok(ex.buildPackage(eng, laser, null, CC.estimate(eng, laser, { timeline: true })).processes.filter((p) => p.proc === 'Engrave').every((p) => p.speed === laser.info.speed), 'an engraving set faster than the machine is sent at the machine’s speed');
   }
 
+  console.log('Selection area');
+  {
+    const plate = { id: 'pl', paths: [{ p: CC.shapes.rect(0, 0, 80, 120, 0), c: true }] };
+    const slot = { id: 'sl', paths: [{ p: CC.shapes.rect(20, 50, 40, 2.5, 0), c: true }] };
+    const next = { id: 'nx', paths: [{ p: CC.shapes.rect(80, 0, 80, 120, 0), c: true }] };
+    ok(near(CC.areaOf([plate]), 9600, 1e-6) && near(CC.areaOf([plate, slot]), 9500, 1e-6), 'area of a part, less the slot cut out of it (9 500 mm²)');
+    ok(near(CC.areaOf([plate, next]), 19200, 1e-6), 'parts side by side add up, even sharing an edge (19 200 mm²)');
+    const ring = { id: 'rg', paths: [{ p: CC.shapes.ellipse(0, 0, 10, 10), c: true }, { p: CC.shapes.ellipse(0, 0, 6, 6), c: true }] };
+    ok(near(CC.areaOf([ring]), Math.PI * (100 - 36), 3), 'a ring in one object is its band (' + CC.areaOf([ring]).toFixed(0) + ' mm²)');
+    ok(CC.areaOf([{ id: 'ln', paths: [{ p: [[0, 0], [10, 0]], c: false }] }]) === 0, 'open lines have no area');
+  }
+
   console.log('Start/stop gap per cut process');
   {
     ok(CC.startClearOf({}, {}) === CC.START_CLEAR && CC.startClearOf({ startClear: 2 }, {}) === 2 && CC.startClearOf({ startClear: 2 }, { startClear: 0 }) === 0 && CC.startClearOf({}, { startClear: '' }) === CC.START_CLEAR, 'a cut process\'s own start/stop gap wins; older jobs keep theirs; else the default');

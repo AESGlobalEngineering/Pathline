@@ -1986,6 +1986,47 @@
   }
   const fmtLen = (mm) => (mm >= 1000 ? (mm / 1000).toFixed(1) + ' m' : Math.round(mm) + ' mm');
   // areas in mm², switching to m² from one square metre
+  // A point inside a closed path (the middle of its first span across its
+  // middle height), for telling which shapes lie inside which
+  function insidePoint(p) {
+    let y0 = Infinity, y1 = -Infinity;
+    for (const q of p) { if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+    const y = (y0 + y1) / 2 + (y1 - y0) * 1e-4;
+    const xs = [];
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      const a = p[j], b = p[i];
+      if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    }
+    xs.sort((u, v) => u - v);
+    return xs.length >= 2 ? [(xs[0] + xs[1]) / 2, y] : p[0];
+  }
+  // The area of some objects, mm²: their closed outlines, with a shape inside
+  // another taken out of it (even-odd, as it is cut), so a part with slots
+  // gives the material it's made of. Shapes side by side simply add up.
+  function areaOf(ents) {
+    const polys = [];
+    for (const e of ents || []) {
+      if (e.hidden) continue;
+      for (const q of e.paths) {
+        if (!q.c || q.p.length < 3) continue;
+        const a = Math.abs(polyArea(q.p));
+        if (a > 1e-9) polys.push({ p: q.p, a, b: entityBox({ paths: [q] }) });
+      }
+    }
+    polys.sort((u, v) => v.a - u.a);
+    let total = 0;
+    polys.forEach((q, i) => {
+      const [x, y] = insidePoint(q.p);
+      let depth = 0;
+      for (let j = 0; j < i; j++) {
+        const o = polys[j];
+        if (o.a <= q.a || x < o.b.x0 || x > o.b.x1 || y < o.b.y0 || y > o.b.y1) continue;
+        if (pointInPoly(x, y, o.p)) depth++;
+      }
+      total += depth % 2 ? -q.a : q.a;
+    });
+    return Math.max(0, total);
+  }
   const fmtArea = (mm2) => (mm2 >= 1e6 ? (mm2 / 1e6).toFixed(2) + ' m²' : Math.round(mm2 || 0).toLocaleString('en-GB') + ' mm²');
 
   // A material's presets for one machine: its own list (each machine can
@@ -2726,7 +2767,7 @@
   return {
     ACI_HEX, ACI_NAMES, aciHex, aciName, aciFg, aciStroke, rgbToAci, hexToRgb,
     uid, EMPTY_BOX, growBox, entityBox, boxOf, boxValid, boxW, boxH,
-    mapEntity, translate, scaleAbout, rotateAbout, polyLen, polyArea, pointInPoly, distToEntity, isClosedPts, cleanPath, shapes,
+    mapEntity, translate, scaleAbout, rotateAbout, polyLen, polyArea, pointInPoly, areaOf, distToEntity, isClosedPts, cleanPath, shapes,
     processOrder, processOfAci, engraveHoles, toolSlot, isPunch, punchHead, punchPoints, punchSpaceOf, PUNCH_SPACE, toolOptions, toolFor, STD_TOOLS, matOnMachine, frameArgs, originOf, toolRank, polyTime, travelTime, rasterSpans, orderPaths,
     estimate, headAt, fmtDuration, fmtLen, fmtArea, checkJob, regMarks, regMarkAci, regKindOf, regCornersOf, marksCutByJob, plateOutline, partCorners, rectShape, edgeBoxes, snapEdgeCorner, edgeSourceOf, EDGE_SLOTS, REG_KINDS, REG_TIPS, camReach, marksOutOfReach, reachShift, regProcess, withPresets, ensureRegProcess, isRegProc, REG_PROC, REG_NEEDED,
     cutOrderOf, CUT_ORDER_DEFAULT, START_CLEAR, commonLines, bedOf, bedCount, defaultPresets, DEFAULTS,

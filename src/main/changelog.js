@@ -5,6 +5,13 @@
 
 module.exports = [
   {
+    version: '1.6.26', date: '3 Dec 2026',
+    added: [
+      'The selection shows its area in mm² beside its size (on the bed and in the bar below it): the outlines less any shapes inside them, so a part with slots shows the material it is made of.'
+    ],
+    fixed: []
+  },
+  {
     version: '1.6.25', date: '2 Dec 2026',
     added: [
       'Help → Walkthrough: a guided tour of the Job page, one part at a time.',

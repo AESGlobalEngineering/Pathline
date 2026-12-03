@@ -892,6 +892,15 @@ class Component extends DCLogic {
   // show the job now in front (after switching, opening, new or closing a tab)
   // The job's material was changed in the library: its processes follow (settings changed for
   // this job only stay as they are)
+  // the selection's area (mm², outlines less the shapes inside them), kept until the selection or the drawing changes
+  selArea(job, ids) {
+    const key = ids.join(',');
+    if (this._area && this._area.ents === job.entities && this._area.key === key) return this._area.v;
+    const set = new Set(ids);
+    const v = CC.areaOf(job.entities.filter((e) => set.has(e.id)));
+    this._area = { ents: job.entities, key, v };
+    return v;
+  }
   // Help → Walkthrough: each part of the Job page in turn
   walkthrough() {
     this.closeMenus();
@@ -2341,7 +2350,7 @@ class Component extends DCLogic {
         this.commit({ ...job, beds: Math.max(1, n - 1) }, { record: true });
       },
       noRemoveBed: est.beds <= 1 && (job.beds || 1) <= 1, removeBedOp: est.beds <= 1 && (job.beds || 1) <= 1 ? 0.45 : 1,
-      selInfo: selIds.length ? selIds.length + ' selected · ' + CC.boxW(sb).toFixed(1) + ' × ' + CC.boxH(sb).toFixed(1) + ' mm' : '',
+      selInfo: selIds.length ? selIds.length + ' selected · ' + CC.boxW(sb).toFixed(1) + ' × ' + CC.boxH(sb).toFixed(1) + ' mm · ' + Math.round(this.selArea(job, selIds)).toLocaleString('en-GB') + ' mm²' : '',
       snaps: [snap('Grid', 'grid'), snap('Objects', 'objects'), snap('Centre', 'centre')],
       tabs: [tab('Processes'), tab('Objects', job.entities.length ? String(job.entities.length) : false), ...(machine.conn === 'Ethernet' && !machine.sim ? [tab('Queue', waitingIds.length ? String(waitingIds.length) : false)] : [])],
       aci, pickerOpen: S.picker, pickerBd: S.picker ? accent : 'var(--line-strong)', aciOther: R(() => this.aciOther()),
