@@ -1314,6 +1314,14 @@ function dialog() {
       '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap"><button class="tb" data-a="close">' + (first ? 'Cancel' : 'Keep ' + name) + '</button>' +
       '<button class="btn-primary" data-a="' + (first ? 'removeAsk2' : 'removeGo') + '"' + (busy ? ' disabled' : '') + '>' + (first ? 'Remove machine' : 'Yes, remove it') + '</button></div></div></div>';
   }
+  // the router, on Start: the gasket must lie tape side up
+  if (ui.dlg.kind === 'gasket') {
+    return '<div class="scrim"><div role="alertdialog" aria-label="Gasket orientation" class="dlg">' +
+      '<span class="h-sec" style="font-size:18px">Is the gasket the right way up?</span>' +
+      '<div style="padding:14px 16px;border-radius:12px;background:var(--warn-soft);color:var(--warn);font-size:22px;font-weight:600;line-height:1.3">Tape facing up</div>' +
+      '<span style="color:var(--text-2);line-height:1.5">Check before the router starts cutting.</span>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap"><button class="tb" data-a="gasketNo">No</button><button class="btn-primary" data-a="gasketYes">Yes, start</button></div></div></div>';
+  }
   // Start refused: registration marks the camera can't reach. Stays up until closed (a passing
   // message was missed), with which way to move the sheet in large type
   if (ui.dlg.kind === 'reach') {
@@ -1479,12 +1487,21 @@ const H = {
   down: act(async (id) => move(id, 1)),
   remove: act(async () => { if (ui.sel) await call('DELETE', API('/jobs/' + encodeURIComponent(ui.sel))); }),
   startPause: act(async () => {
+    // the router: ask first whether the gasket lies tape side up (not for Pause or Resume)
+    const s = S.status.state;
+    if (s !== 'running' && s !== 'paused' && cfg().controller === 'ruida' && cfg().type === 'plotter') { ui.dlg = { kind: 'gasket' }; return; }
+    await H.startChecked();
+  }),
+  gasketYes: act(async () => { ui.dlg = null; await H.startChecked(); }),
+  gasketNo: () => { ui.dlg = null; render(); toast('Not started. Turn the gasket over so the tape faces up, then press Start again.', { ms: 8000 }); },
+  // (Start once asked; not a button of its own)
+  startChecked: async () => {
     try { await H.startRun(); } catch (e) {
       // marks out of the camera's reach: a dialog that stays, not a passing message
       if (e.detail && e.detail.kind === 'reach') { ui.dlg = { kind: 'reach', d: e.detail }; render(); return; }
       throw e;
     }
-  }),
+  },
   // (startPause's work; not a button of its own)
   startRun: async () => {
     const s = S.status.state;

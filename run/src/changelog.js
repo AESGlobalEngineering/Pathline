@@ -5,6 +5,12 @@
 
 module.exports = [
   {
+    version: '0.7.31', date: '3 Dec 2026',
+    added: [
+      'Router: Start asks "Is the gasket the right way up? Tape facing up" first. Yes starts the job; No leaves it in the queue until the gasket is turned over. Pause and Resume don\'t ask.'
+    ]
+  },
+  {
     version: '0.7.30', date: '2 Dec 2026',
     added: [
       'Trotec: more head positions while a job runs. Once the laser\'s buffer is full, Run sends the job in smaller pieces, so the laser reports where the head is about every 0.4 s instead of 0.6 s. The job takes no longer: a 14-minute cut took 837.7 s this way and 837.9 s before (beam off).'
