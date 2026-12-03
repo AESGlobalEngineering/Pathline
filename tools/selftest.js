@@ -183,7 +183,7 @@ async function main() {
 
   console.log('Start/stop gap per cut process');
   {
-    ok(CC.startClearOf({}, {}) === CC.START_CLEAR && CC.startClearOf({ startClear: 2 }, {}) === 2 && CC.startClearOf({ startClear: 2 }, { startClear: 0 }) === 0 && CC.startClearOf({}, { startClear: '' }) === CC.START_CLEAR, 'a cut process\'s own start/stop gap wins; older jobs keep theirs; else the default');
+    ok(CC.START_CLEAR === 0.07 && CC.startClearOf({}, {}) === 0.07 && CC.startClearOf({ startClear: 2 }, {}) === 0.07 && CC.startClearOf({}, { startClear: 0 }) === 0 && CC.startClearOf({}, { startClear: '' }) === 0.07, 'a cut process\'s own start/stop gap, else 0.07 mm (a job-wide one is no longer used)');
     ok(/start\/stop 1\.5 mm from corners/.test(ex.processSummary({ proc: 'Cut', power: 90, speed: 20, f: 5000, passes: 1, startClear: 1.5 }, true)), 'the job sheet gives each cut its start/stop gap');
     // the material library edited: the job's processes follow it
     const mach = { id: 'mm', type: 'laser', info: {} };
@@ -395,13 +395,13 @@ async function main() {
       ok(ops.length === 3 && !onCorner.length, 'squares start along an edge, not on a corner (' + ops.map((o) => o.path.p[0].map((v) => v.toFixed(1)).join(',')).join(' · ') + ')');
       ok(ops.every((o) => Math.abs(CC.polyLen(o.path.p, true) - 120) < 0.01), 'starting along an edge keeps the whole outline (120 mm each)');
     }
-    // the start/stop gap from corners is a job setting (Job settings), down to 0
+    // the start/stop gap from corners is the cut process's setting, down to 0
     {
       const sq = [{ id: 'q', aci: 1, paths: [{ p: CC.shapes.rect(40, 40, 30, 30, 0), c: true }] }];
-      const startOf = (gap) => CC.estimate({ ...pj, regMode: 'off', repeat: 1, entities: sq, cutOrder: { order: 'speed', inside: 'off' }, ...(gap === undefined ? {} : { startClear: gap }) }, laser, { timeline: true }).timeline.find((o) => o.kind === 'op').path.p[0];
+      const startOf = (gap) => CC.estimate({ ...pj, regMode: 'off', repeat: 1, entities: sq, cutOrder: { order: 'speed', inside: 'off' }, ...(gap === undefined ? {} : { processes: pj.processes.map((p) => (p.proc === 'Cut' ? { ...p, startClear: gap } : p)) }) }, laser, { timeline: true }).timeline.find((o) => o.kind === 'op').path.p[0];
       const toCorner = (q) => Math.min(...sq[0].paths[0].p.map((v) => Math.hypot(v[0] - q[0], v[1] - q[1])));
       ok(Math.abs(toCorner(startOf()) - CC.START_CLEAR) < 1e-6, 'default start/stop gap ' + CC.START_CLEAR + ' mm from the corner');
-      ok(Math.abs(toCorner(startOf(0.5)) - 0.5) < 1e-6, 'a job gap of 0.5 mm starts 0.5 mm from the corner (' + toCorner(startOf(0.5)).toFixed(3) + ')');
+      ok(Math.abs(toCorner(startOf(0.5)) - 0.5) < 1e-6, 'a cut set to 0.5 mm starts 0.5 mm from the corner (' + toCorner(startOf(0.5)).toFixed(3) + ')');
       ok(toCorner(startOf(0)) < 1e-6, 'a gap of 0 may start right on the corner (' + startOf(0).join(',') + ')');
     }
     // overlapping lines are cut once

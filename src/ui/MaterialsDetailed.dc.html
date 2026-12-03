@@ -841,7 +841,7 @@ class Component extends DCLogic {
       };
       const setRow = (k, v) => this.patchRows((list) => { list[i] = { ...list[i], [k]: v }; return list; });
       const advList = isCut
-        ? [T('Passes', b.passes, '×'), T('Dwell between passes', 0, 's'), T('Power correction', '7'), P('Path planning', 'Standard'), T('Z-offset', '0', 'mm'), P('Process gas', 'Air assist')]
+        ? [T('Passes', b.passes, '×'), T('Dwell between passes', 0, 's'), T('Start/stop gap', CC.START_CLEAR, 'mm'), T('Power correction', '7'), P('Path planning', 'Standard'), T('Z-offset', '0', 'mm'), P('Process gas', 'Air assist')]
         : [F('Direction', { down: 'Top down', up: 'Bottom up', fastest: 'Fastest' }[scan.dir], (o) => setRow('dir', { 'Top down': 'down', 'Bottom up': 'up', 'Fastest': 'fastest' }[o])),
           F('Scan', scan.uni ? 'One way' : 'Both ways', (o) => setRow('uni', o === 'One way')),
           T('Frequency', '0', 'Hz'), T('Passes', b.passes, '×'), T('Dwell between passes', 0, 's'), T('Power correction', '20'), P('Engrave mode', 'Standard'), P('High quality', 'Off'), C('Relief'), T('Extended overshoot', '0', 'mm'), T('Z-offset', '0', 'mm'), P('Process gas', 'Air assist'), P('Dithering', 'Floyd–Steinberg'), C('Engrave covered layers'), P('Process splitting', 'None')];
@@ -849,6 +849,8 @@ class Component extends DCLogic {
       advList.forEach((f) => {
         if (f.l === 'Passes') { f.v = String(b.passes); f.set = setF(i, 'passes', true); }
         if (f.l === 'Dwell between passes') { f.v = String(b.dwell || 0); f.set = setF(i, 'dwell', true); }
+        // the cut's start/stop gap from corners: the process's own field (as on the Job page)
+        if (f.l === 'Start/stop gap') { f.v = String(CC.startClearOf(null, b)); f.set = setF(i, 'startClear', true); }
       });
       return {
         ...common(b, i), proc: b.proc, isCut, isEng: !isCut, power: String(b.power), f: String(b.f), source: b.source || adv.Source || 'CO2 DC', fu: isCut ? 'Hz' : 'DPI',

@@ -1272,13 +1272,14 @@
   // a millimetre of a corner at cutting speeds), or a vertex where the path
   // hardly turns (on a curve). Only a shape with neither (tiny) starts on a
   // corner. Each start is { v, t }: t along the segment from vertex v.
-  // mm between a start and the nearest corner by default; a job can set its
-  // own (job.startClear, Job settings → Start/stop gap), down to 0, which also
+  // mm between a start and the nearest corner by default; each cut process
+  // can set its own (proc.startClear, Start/stop gap), down to 0, which also
   // allows starting right on a corner
-  const START_CLEAR = 0.1;
-  // a cut process's own gap (its settings), else the job's (older jobs), else the default
+  const START_CLEAR = 0.07;
+  // a cut process's own gap (its settings, saved with the material), else the default. (A
+  // job-wide gap, Job settings before 1.6.25, isn't used: every job carried the old default.)
   const gapOf = (o) => { const v = o && o.startClear; return v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : null; };
-  const startClearOf = (job, proc) => { const p = gapOf(proc); if (p !== null) return p; const j = gapOf(job); return j !== null ? j : START_CLEAR; };
+  const startClearOf = (job, proc) => { const p = gapOf(proc); return p !== null ? p : START_CLEAR; };
   function startPoints(p, clear) {
     clear = clear == null ? START_CLEAR : clear;
     const n = p.length, out = [];
