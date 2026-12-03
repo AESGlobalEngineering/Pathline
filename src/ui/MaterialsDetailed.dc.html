@@ -761,7 +761,9 @@ class Component extends DCLogic {
     // field setters write straight into the working copy
     const setF = (i, f, numeric) => (e) => {
       const raw = e.target.value;
-      const v = numeric && raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+      // a number once it reads as one ("0." and "0.0" stay as typed, so the decimals can follow)
+      const t = raw.trim();
+      const v = numeric && t !== '' && String(Number(t)) === t ? Number(t) : raw;
       this.patchRows((list) => { list[i] = { ...list[i], [f]: v }; return list; });
     };
     const flip = (i, f) => () => this.patchRows((list) => { list[i] = { ...list[i], [f]: !list[i][f] }; return list; });
@@ -850,7 +852,7 @@ class Component extends DCLogic {
         if (f.l === 'Passes') { f.v = String(b.passes); f.set = setF(i, 'passes', true); }
         if (f.l === 'Dwell between passes') { f.v = String(b.dwell || 0); f.set = setF(i, 'dwell', true); }
         // the cut's start/stop gap from corners: the process's own field (as on the Job page)
-        if (f.l === 'Start/stop gap') { f.v = String(CC.startClearOf(null, b)); f.set = setF(i, 'startClear', true); }
+        if (f.l === 'Start/stop gap') { f.v = b.startClear !== undefined && b.startClear !== null ? String(b.startClear) : String(CC.START_CLEAR); f.set = setF(i, 'startClear', true); }
       });
       return {
         ...common(b, i), proc: b.proc, isCut, isEng: !isCut, power: String(b.power), f: String(b.f), source: b.source || adv.Source || 'CO2 DC', fu: isCut ? 'Hz' : 'DPI',

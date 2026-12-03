@@ -1800,12 +1800,14 @@ class Component extends DCLogic {
     const isCut = sc && sc.proc === 'Cut';
     const selIsReg = sc && CC.isRegProc(sc);
     const dpiSelect = (v, set) => LRC.dpiSelect(v, set);
+    // a number once it reads as one ("0." and "0.0" stay as typed, so the decimals can follow)
     const num = (k) => (e) => {
       const raw = e.target.value;
-      let v = parseFloat(raw);
+      const t = raw.trim();
+      let v = t !== '' && String(Number(t)) === t ? Number(t) : raw;
       // processing never goes faster than the limit
-      if (k === 'speed' && hasSel && v > CC.speedLimitOf(this.effective(selIdx), machine)) v = CC.speedLimitOf(this.effective(selIdx), machine);
-      this.setEdit(k, Number.isFinite(v) ? v : raw);
+      if (k === 'speed' && hasSel && Number(v) > CC.speedLimitOf(this.effective(selIdx), machine)) v = CC.speedLimitOf(this.effective(selIdx), machine);
+      this.setEdit(k, v);
     };
     let sel = { chips: [], adv: [], sliders: [], nums: [], selectOpts: [] };
     if (hasSel) {
@@ -1830,7 +1832,7 @@ class Component extends DCLogic {
           ? [isCut ? { isNum: true, l: 'Frequency', v: String(sc.f), u: 'Hz', set: num('f') } : { isSel: true, l: 'DPI', el: dpiSelect(sc.f, (v) => this.setEdit('f', v)) }, { isNum: true, l: 'Passes', v: String(sc.passes), u: '×', set: num('passes') }]
             .concat(Number(sc.passes) > 1 ? [{ isNum: true, l: 'Dwell between passes', v: String(sc.dwell || 0), u: 's', set: num('dwell') }] : [])
             // how far from a corner a closed cut starts and finishes (0: may start on the corner)
-            .concat(isCut ? [{ isNum: true, l: 'Start/stop gap', v: String(CC.startClearOf(job, sc)), u: 'mm', set: num('startClear') }] : [])
+            .concat(isCut ? [{ isNum: true, l: 'Start/stop gap', v: sc.startClear !== undefined && sc.startClear !== null ? String(sc.startClear) : String(CC.START_CLEAR), u: 'mm', set: num('startClear') }] : [])
           : [{ isSel: true, l: 'Processing mode', el: React.createElement('select', { className: 'dd', value: CC.isPunch(sc, machine) ? 'punch' : 'cut', 'aria-label': 'Processing mode', onChange: (e) => this.setEdit('mode', e.target.value === 'punch' ? 'punch' : 'cut') },
               CC.punchHead(sc, machine) ? null : React.createElement('option', { value: 'cut' }, 'Cut'), React.createElement('option', { value: 'punch' }, 'Punch')) }]
             .concat(CC.isPunch(sc, machine) ? [

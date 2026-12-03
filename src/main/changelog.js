@@ -10,7 +10,8 @@ module.exports = [
       'Materials: each cut process has a Start/stop gap (in its advanced settings), the same setting as on the Job page.'
     ],
     fixed: [
-      'The start/stop gap is 0.07 mm from corners unless a cut process sets its own. A job-wide gap from older jobs is no longer used.'
+      'The start/stop gap is 0.07 mm from corners unless a cut process sets its own. A job-wide gap from older jobs is no longer used.',
+      'Number fields take decimals as you type them: 0.05 no longer turns into 0 at the decimal point (Job page process settings and the material library).'
     ]
   },
   {
