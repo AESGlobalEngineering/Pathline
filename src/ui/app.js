@@ -1660,7 +1660,13 @@
           const hs = 4 / v.s;
           [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(([x, y], i) => kids.push(h('rect', { key: 'h' + i, x: x - hs, y: y - hs, width: 2 * hs, height: 2 * hs, strokeWidth: 1.4, vectorEffect: 'non-scaling-stroke', style: { fill: 'var(--ink-halo)', stroke: this.accent() } })));
           if (!moving) {
-            const label = (b.x1 - b.x0).toFixed(1) + ' × ' + (b.y1 - b.y0).toFixed(1) + ' mm';
+            // size and area (outlines less the shapes inside them), the area kept until the selection or drawing changes
+            const selIds = p.sel || [], key = selIds.join(',');
+            if (!this._area || this._area.ents !== p.job.entities || this._area.key !== key) {
+              const set = new Set(selIds);
+              this._area = { ents: p.job.entities, key, v: CC.areaOf(p.job.entities.filter((e) => set.has(e.id))) };
+            }
+            const label = (b.x1 - b.x0).toFixed(1) + ' × ' + (b.y1 - b.y0).toFixed(1) + ' mm · ' + Math.round(this._area.v).toLocaleString('en-GB') + ' mm²';
             kids.push(h('text', { key: 'sl', x: x0, y: y1 + 16 / v.s, fontSize: 11 / v.s, style: { fill: this.accent() }, fontFamily: 'IBM Plex Mono, monospace' }, label));
           }
         }

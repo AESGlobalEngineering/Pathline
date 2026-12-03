@@ -5,6 +5,22 @@
 
 module.exports = [
   {
+    version: '1.6.27', date: '3 Dec 2026',
+    added: [
+      'Materials: each cut process has a Start/stop gap (in its advanced settings), the same setting as on the Job page.'
+    ],
+    fixed: [
+      'The start/stop gap is 0.07 mm from corners unless a cut process sets its own. A job-wide gap from older jobs is no longer used.'
+    ]
+  },
+  {
+    version: '1.6.26', date: '3 Dec 2026',
+    added: [
+      'The selection shows its area in mm² beside its size (on the bed and in the bar below it): the outlines less any shapes inside them, so a part with slots shows the material it is made of.'
+    ],
+    fixed: []
+  },
+  {
     version: '1.6.25', date: '2 Dec 2026',
     added: [
       'Help → Walkthrough: a guided tour of the Job page, one part at a time.',
